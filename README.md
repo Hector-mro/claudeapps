@@ -11,6 +11,7 @@ reste servie sur ce même site — voir plus bas.
 | --- | --- | --- |
 | 🕵️ **Undercover** | Le jeu de bluff et de déduction, à plusieurs autour d'un seul téléphone. | [`undercover/`](undercover/) |
 | ♜ **Coordonnées** | Entraînement aux coordonnées de l'échiquier : trouver, nommer, couleur — avec statistiques par case. | [`chess-coords/`](chess-coords/) |
+| 📖 **Lexique** | Chercher un mot anglais ou espagnol en lisant, puis l'apprendre en cartes à répétition espacée. | [`lexique/`](lexique/) |
 | 🍃 **Tâches** | Liste de tâches sobre avec échéances, difficulté et une pointe de progression (série de jours, niveau). | [`todo-app/`](todo-app/) |
 | 🏠 **Maison** | Tâches ménagères d'un foyer de deux adultes : un écran mural en lecture seule, une interface téléphone. | [`maison/`](maison/) |
 
@@ -19,13 +20,14 @@ reste servie sur ce même site — voir plus bas.
 Le site est servi par **GitHub Pages**, source **GitHub Actions**
 ([`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml)).
 À chaque push sur la branche par défaut, le workflow copie `index.html`,
-`.nojekyll`, `undercover/` et `chess-coords/` tels quels, build `todo-app/`
+`.nojekyll`, `undercover/`, `chess-coords/` et `lexique/` tels quels, build `todo-app/`
 avec Vite, puis publie l'ensemble :
 
 ```
 https://hector-mro.github.io/claudeapps/                 le portail
 https://hector-mro.github.io/claudeapps/undercover/
 https://hector-mro.github.io/claudeapps/chess-coords/
+https://hector-mro.github.io/claudeapps/lexique/
 https://hector-mro.github.io/claudeapps/todo-app/
 ```
 
