@@ -493,7 +493,7 @@
   var session = null;
 
   /* Une séance : chaque carte y passe au plus deux fois. Une carte ratée
-     revient quelques cartes plus loin pour un second essai ; à ce second
+     revient en fin de file, après toutes les cartes pas encore vues ; à ce second
      passage, quelle que soit la réponse, elle sort de la séance (ratée, elle
      est reprise le lendemain). La séance s'arrête quand la file est vide. */
   var MAX_PASSES = 2;
@@ -574,8 +574,9 @@
     s.queue.shift();
     if (c.state !== 'review') {
       if (last) s.tomorrow++;
-      // Pas encore sue : second essai quelques cartes plus loin.
-      else s.queue.splice(Math.min(s.queue.length, 3), 0, id);
+      // Pas encore sue : second essai en fin de file, une fois toutes les
+      // autres cartes vues une première fois.
+      else s.queue.push(id);
     }
     updateBadge();
     nextCard();
