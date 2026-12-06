@@ -31,15 +31,32 @@ Interrogées depuis le navigateur, sans clé ni serveur :
 3. **MyMemory** : traduction automatique, seulement quand aucun dictionnaire
    n'a d'entrée (expression de plusieurs mots, mot rare).
 
+Chaque résultat, et chaque carte retournée en révision, a aussi un lien
+vers **WordReference** : il n'offre pas d'API utilisable depuis une page
+web, le lien ouvre donc simplement l'article dans le navigateur.
+
 La recherche demande donc du réseau ; les révisions, non.
 
 ## Répétition espacée
 
-Façon SM-2 (Anki simplifié) : deux étapes d'apprentissage (1 min, 10 min)
-revues dans la séance, puis des intervalles en jours multipliés par la
-facilité de la carte (2,5 au départ). Un oubli renvoie la carte en
-réapprentissage et divise son intervalle par deux. 20 nouvelles cartes par
-jour et par liste au plus.
+Façon SM-2 (Anki), avec un **niveau** par carte :
+
+- une carte nouvelle passe par deux étapes d'apprentissage (1 min, 10 min) ;
+- ensuite, chaque bonne réponse multiplie l'intervalle par la facilité de la
+  carte (2,5 au départ, entre 1,3 et 3) et par un bonus de niveau : le
+  niveau monte à chaque révision réussie d'affilée, et le bonus va de ×1
+  (niveau 0) à ×1,4 (niveau 5). Une carte bien installée s'espace donc de
+  plus en plus vite : 1 j, 3 j, 8 j, 3 semaines, 2 mois, 7 mois… (deux ans
+  au plus) ;
+- un oubli renvoie la carte en réapprentissage, divise son intervalle par
+  deux et remet son niveau à zéro.
+
+Dans une séance, une carte passe **deux fois au plus**. Ratée, elle revient
+quelques cartes plus loin ; à ce second passage, si elle est encore ratée,
+elle est reprise le lendemain. La séance s'arrête quand plus aucune carte
+n'est à revoir avant le lendemain : on ne peut pas tourner en boucle.
+Les journées changent à 4 h du matin. 20 nouvelles cartes par jour et par
+liste au plus.
 
 ## Données
 

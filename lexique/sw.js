@@ -6,7 +6,7 @@
  * cache sert de repli hors ligne. Les icônes, elles, ne changent pratiquement
  * jamais : cache d'abord, mise à jour en arrière-plan.
  */
-var CACHE = 'lexique-v1';
+var CACHE = 'lexique-v2';
 var ASSETS = [
   './',
   './index.html',

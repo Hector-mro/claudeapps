@@ -184,7 +184,7 @@ button { cursor: pointer; }
 .src-list li { margin-bottom: 4px; }
 .src-list .label { font-size: 0.9em; }
 
-.source { margin: 22px 0 0; font-size: 0.85rem; }
+.source { margin: 22px 0 0; font-size: 0.85rem; display: flex; flex-wrap: wrap; gap: 6px 18px; }
 .source a { color: var(--ink-3); display: inline-flex; align-items: center; gap: 4px; text-underline-offset: 3px; }
 .source .ic { width: 14px; height: 14px; }
 
@@ -262,7 +262,8 @@ button { cursor: pointer; }
 .back.muted { color: var(--ink-3); font-size: 1rem; }
 .flash-back .ex { margin-top: 14px; }
 .note { margin: 12px 0 0; color: var(--ink-3); font-size: 0.9rem; white-space: pre-line; }
-.edit-link { margin-top: 18px; font-size: 0.86rem; color: var(--ink-3); }
+.card-links { margin: 18px 0 0; display: flex; gap: 20px; justify-content: center; }
+.card-links .link { font-size: 0.86rem; color: var(--ink-3); }
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
 @media (prefers-reduced-motion: reduce) { .flash-back, .sk i { animation: none; } }
 

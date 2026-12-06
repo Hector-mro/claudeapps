@@ -283,9 +283,9 @@
       parts.push(srcBox);
     }
 
-    if (found) {
-      parts.push(h('p.source', h('a', { href: Lookup.pageUrl(res.word, res.lang), target: '_blank', rel: 'noopener' }, 'Article complet sur le Wiktionnaire', icon('external'))));
-    }
+    parts.push(h('p.source',
+      h('a', { href: wordReferenceUrl(res.word, res.lang), target: '_blank', rel: 'noopener' }, 'WordReference', icon('external')),
+      found ? h('a', { href: Lookup.pageUrl(res.word, res.lang), target: '_blank', rel: 'noopener' }, 'Wiktionnaire', icon('external')) : null));
 
     box.replaceChildren(h('article.result', parts));
 
@@ -318,9 +318,17 @@
     return wrap;
   }
 
+  /* WordReference n'a pas d'API ouverte aux pages web : on y renvoie par un
+     lien, qui ouvre l'article du mot dans le navigateur. */
+  function wordReferenceUrl(word, l) {
+    return 'https://www.wordreference.com/' + l + 'fr/' + encodeURIComponent(word);
+  }
+
   function dueText(c) {
     var ms = c.due - Date.now();
     if (ms <= 0) return 'maintenant';
+    var t = Store.nextDayStart(Date.now());
+    if (c.due >= t && c.due < t + 24 * 3600 * 1000) return 'demain';
     return 'dans ' + Store.span(ms);
   }
 
@@ -428,7 +436,7 @@
           });
         } },
         h('span.row-main', h('span.row-word', { lang: c.lang }, c.word), h('span.row-sub', (c.back.split('\n')[0] || '—').replace(/^[^·]*·\s*/, ''))),
-        h('span.row-meta', c.state === 'new' ? 'nouveau' : dueText(c))));
+        h('span.row-meta', c.state === 'new' ? 'nouveau' : (Store.levelOf(c) ? 'niveau ' + Store.levelOf(c) + ' · ' : '') + dueText(c))));
       }
       row();
       return li;
@@ -439,8 +447,14 @@
 
   var session = null;
 
+  /* Une séance : chaque carte y passe au plus deux fois. Une carte ratée
+     revient quelques cartes plus loin pour un second essai ; à ce second
+     passage, quelle que soit la réponse, elle sort de la séance (ratée, elle
+     est reprise le lendemain). La séance s'arrête quand la file est vide. */
+  var MAX_PASSES = 2;
+
   function startReview(l) {
-    session = { lang: l, queue: Store.queue(l), done: 0, revealed: false, againIds: {} };
+    session = { lang: l, queue: Store.queue(l), passes: {}, seen: 0, tomorrow: 0, revealed: false };
     $('#review-title').textContent = LANG_NAME[l];
     show('review');
     nextCard();
@@ -454,6 +468,8 @@
 
   $('#review-close').addEventListener('click', closeReview);
 
+  function isLastPass(id) { return (session.passes[id] || 0) + 1 >= MAX_PASSES; }
+
   function nextCard() {
     var s = session;
     $('#review-left').textContent = s.queue.length || '';
@@ -464,7 +480,7 @@
     s.revealed = false;
     $('#review-card').replaceChildren(h('div.flash', { lang: c.lang, onclick: reveal },
       h('p.flash-word', c.word),
-      c.state === 'new' ? h('p.flash-state', 'nouveau') : null));
+      c.state === 'new' ? h('p.flash-state', 'nouveau') : s.passes[c.id] ? h('p.flash-state', 'deuxième passage') : null));
     $('#review-actions').replaceChildren(h('button.btn.primary.wide', { type: 'button', onclick: reveal }, 'Afficher la réponse'));
   }
 
@@ -479,47 +495,57 @@
         c.back ? h('p.back', c.back) : h('p.back.muted', 'Verso vide — touchez « Modifier » pour le compléter.'),
         c.example ? h('p.ex', { lang: c.lang }, c.example) : null,
         c.note ? h('p.note', c.note) : null),
-      h('button.link.edit-link', { type: 'button', onclick: function () {
-        openEditor($('#review-card'), c, function (what) {
-          if (what === 'removed') { s.queue.shift(); nextCard(); return; }
-          s.revealed = false; reveal();
-        });
-      } }, 'Modifier'));
+      h('p.card-links',
+        h('button.link', { type: 'button', onclick: function () {
+          openEditor($('#review-card'), c, function (what) {
+            if (what === 'removed') { s.queue.shift(); nextCard(); return; }
+            s.revealed = false; reveal();
+          });
+        } }, 'Modifier'),
+        h('a.link', { href: wordReferenceUrl(c.word, c.lang), target: '_blank', rel: 'noopener' }, 'WordReference')));
     $('#review-card').replaceChildren(face);
 
-    var p = Store.preview(c);
     var now = Date.now();
+    var last = isLastPass(c.id);
+    var p = Store.preview(c, now, last);
+    var tomorrow = Store.nextDayStart(now);
     var labels = [['again', 'À revoir'], ['hard', 'Difficile'], ['good', 'Bien'], ['easy', 'Facile']];
     $('#review-actions').replaceChildren(h('div.grades', labels.map(function (g, i) {
+      var due = p[g[0]].due;
       return h('button.grade.g-' + g[0], { type: 'button', onclick: function () { grade(g[0]); }, 'aria-keyshortcuts': String(i + 1) },
         h('span.grade-label', g[1]),
-        h('span.grade-ivl.num', Store.span(p[g[0]].due - now)));
+        h('span.grade-ivl.num', due === tomorrow ? 'demain' : Store.span(due - now)));
     })));
   }
 
   function grade(g) {
     var s = session;
     if (!s || !s.revealed) return;
-    var c = Store.answer(s.card.id, g);
+    var id = s.card.id;
+    var last = isLastPass(id);
+    if (!s.passes[id]) s.seen++;
+    s.passes[id] = (s.passes[id] || 0) + 1;
+    var c = Store.answer(id, g, Date.now(), last);
     s.queue.shift();
-    s.done++;
-    // Cartes en apprentissage : elles reviennent dans la séance, au plus tôt
-    // quelques cartes plus loin, sinon en fin de file.
-    if (c.due - Date.now() < 20 * 60 * 1000) {
-      var pos = Math.min(s.queue.length, c.due - Date.now() < 2 * 60 * 1000 ? 3 : 6);
-      s.queue.splice(pos, 0, c.id);
+    if (c.state !== 'review') {
+      if (last) s.tomorrow++;
+      // Pas encore sue : second essai quelques cartes plus loin.
+      else s.queue.splice(Math.min(s.queue.length, 3), 0, id);
     }
     updateBadge();
     nextCard();
   }
 
   function finish() {
-    var st = Store.stats(session.lang, Date.now() + 24 * 3600 * 1000);
+    var s = session;
+    var later = Store.stats(s.lang, Store.nextDayStart(Date.now()) + 3600 * 1000);
+    var lines = [s.seen + (s.seen > 1 ? ' cartes revues.' : ' carte revue.')];
+    if (s.tomorrow) lines.push(s.tomorrow + (s.tomorrow > 1 ? ' ratées deux fois, reprises demain.' : ' ratée deux fois, reprise demain.'));
+    if (later.due) lines.push('Demain : ' + later.due + ' à revoir' + (later.fresh ? ', et ' + later.fresh + (later.fresh > 1 ? ' nouvelles.' : ' nouvelle.') : '.'));
     $('#review-left').textContent = '';
     $('#review-card').replaceChildren(h('div.finished',
       h('p.finished-title', 'Séance terminée'),
-      h('p.hint', session.done + (session.done > 1 ? ' cartes revues.' : ' carte revue.') +
-        (st.due ? ' Demain : ' + st.due + ' à revoir.' : ''))));
+      lines.map(function (t) { return h('p.hint', t); })));
     $('#review-actions').replaceChildren(h('button.btn.wide', { type: 'button', onclick: closeReview }, 'Retour aux listes'));
   }
 
