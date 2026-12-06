@@ -105,8 +105,13 @@
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body)
     }).then(function (r) {
-      if (!r.ok) throw new Error(r.status === 503 ? 'Le serveur n\'accepte plus de nouveaux rappels.' : 'Le serveur a refusé l\'abonnement (' + r.status + ').');
-      return r;
+      if (r.ok) return r;
+      if (r.status === 503) throw new Error('Le serveur n\'accepte plus de nouveaux rappels.');
+      if (r.status >= 500) throw new Error('Le serveur a rencontré une erreur (' + r.status + '). Réessayez plus tard.');
+      throw new Error('Le serveur a refusé l\'abonnement (' + r.status + ').');
+    }, function () {
+      // « Load failed » (Safari) / « Failed to fetch » : pas de réponse lisible.
+      throw new Error('Serveur injoignable. Vérifiez la connexion et réessayez.');
     });
   }
 
