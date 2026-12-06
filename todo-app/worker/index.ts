@@ -37,19 +37,32 @@ export default {
     const { pathname } = new URL(request.url)
     if (pathname === '/api/health') return json({ ok: true })
 
+    // Lexique's routes answer even when D1 fails (e.g. migration 0003 not applied):
+    // an uncaught exception gives a response without CORS headers, which the
+    // app can only report as a bare "Load failed".
     if (pathname === '/api/lexique/reminder' && request.method === 'POST') {
       const body = parseReminderBody(await request.json().catch(() => null))
       if (!body) return json({ error: 'bad_request' }, 400)
-      const saved = await saveReminder(env, body, Date.now())
-      return saved === 'ok' ? json({ ok: true }) : json({ error: 'full' }, 503)
+      try {
+        const saved = await saveReminder(env, body, Date.now())
+        return saved === 'ok' ? json({ ok: true }) : json({ error: 'full' }, 503)
+      } catch (error) {
+        console.error('lexique reminder not saved', error)
+        return json({ error: 'server_error' }, 500)
+      }
     }
 
     if (pathname === '/api/lexique/reminder/delete' && request.method === 'POST') {
       const body: unknown = await request.json().catch(() => null)
       const endpoint = typeof body === 'object' && body !== null ? (body as Record<string, unknown>).endpoint : null
       if (!isPushServiceEndpoint(endpoint)) return json({ error: 'bad_request' }, 400)
-      await deleteReminder(env, endpoint)
-      return json({ ok: true })
+      try {
+        await deleteReminder(env, endpoint)
+        return json({ ok: true })
+      } catch (error) {
+        console.error('lexique reminder not deleted', error)
+        return json({ error: 'server_error' }, 500)
+      }
     }
 
     // A wrong code gets the same 404 as an unknown route: no hint that anything is here.
