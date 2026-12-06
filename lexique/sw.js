@@ -6,13 +6,14 @@
  * cache sert de repli hors ligne. Les icônes, elles, ne changent pratiquement
  * jamais : cache d'abord, mise à jour en arrière-plan.
  */
-var CACHE = 'lexique-v1';
+var CACHE = 'lexique-v3';
 var ASSETS = [
   './',
   './index.html',
   './assets/styles.css',
   './assets/lookup.js',
   './assets/store.js',
+  './assets/reminder.js',
   './assets/app.js',
   './manifest.webmanifest',
   './icons/icon.svg',
@@ -80,4 +81,37 @@ self.addEventListener('fetch', function (e) {
   } else {
     e.respondWith(networkFirst(req));
   }
+});
+
+/* Rappel quotidien (assets/reminder.js, envoyé par todo-app/worker/lexique.ts).
+   Contenu : { title, body, tag, badge }. iOS exige qu'un push affiche
+   toujours une notification, sans quoi il finit par couper l'abonnement. */
+self.addEventListener('push', function (e) {
+  var data = {};
+  try { data = e.data ? e.data.json() : {}; } catch (err) { /* pas du JSON : notification générique */ }
+  var nav = self.navigator;
+  var badge = typeof data.badge === 'number' && nav.setAppBadge
+    ? (data.badge > 0 ? nav.setAppBadge(data.badge) : nav.clearAppBadge()).catch(function () {})
+    : Promise.resolve();
+  e.waitUntil(Promise.all([
+    self.registration.showNotification(data.title || 'Lexique', {
+      body: data.body || 'Des cartes vous attendent.',
+      tag: data.tag || 'lexique',
+      icon: './icons/icon-192.png'
+    }),
+    badge
+  ]));
+});
+
+/* Toucher la notification ouvre les listes, dans la fenêtre déjà ouverte s'il y en a une. */
+self.addEventListener('notificationclick', function (e) {
+  e.notification.close();
+  var target = new URL('./?v=reviser', self.registration.scope).href;
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {
+    var win = list.filter(function (c) { return c.url.indexOf(self.registration.scope) === 0 && 'focus' in c; })[0];
+    if (win) {
+      return win.navigate(target).then(function (c) { return (c || win).focus(); }).catch(function () { return win.focus(); });
+    }
+    return self.clients.openWindow(target);
+  }));
 });

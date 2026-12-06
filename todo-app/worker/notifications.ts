@@ -224,7 +224,7 @@ function shorten(text: string): string {
   return text.length > MAX_TITLE ? `${text.slice(0, MAX_TITLE - 1)}…` : text
 }
 
-function vapidKeys(env: NotifyEnv): VapidKeys | null {
+export function vapidKeys(env: NotifyEnv): VapidKeys | null {
   const { VAPID_PUBLIC_KEY: publicKey, VAPID_PRIVATE_KEY: privateKey, VAPID_SUBJECT: subject } = env
   return publicKey && privateKey && subject ? { publicKey, privateKey, subject } : null
 }

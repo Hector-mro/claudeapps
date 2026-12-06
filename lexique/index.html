@@ -64,6 +64,12 @@
     <h1 class="h-page">Réviser</h1>
     <ul id="deck-list" class="decks"></ul>
 
+    <section class="reminder">
+      <h2 class="h-small">Rappel quotidien</h2>
+      <div id="reminder"></div>
+      <p id="reminder-msg" class="hint" role="status"></p>
+    </section>
+
     <section class="backup">
       <h2 class="h-small">Sauvegarde</h2>
       <p class="hint">
@@ -116,6 +122,7 @@
 
 <script src="./assets/lookup.js"></script>
 <script src="./assets/store.js"></script>
+<script src="./assets/reminder.js"></script>
 <script src="./assets/app.js"></script>
 <script>
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {

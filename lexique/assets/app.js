@@ -72,11 +72,15 @@
     });
   });
 
+  /* Appelée après tout changement des cartes : pastille de l'onglet, chiffre
+     sur l'icône de l'application installée, et calendrier du rappel. */
   function updateBadge() {
     var n = Store.stats('en').due + Store.stats('es').due;
     var b = $('#tab-badge');
     b.hidden = !n;
     b.textContent = n > 99 ? '99+' : n;
+    if (navigator.setAppBadge) (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(function () {});
+    Reminder.sync();
   }
 
   /* ================================================================ chercher */
@@ -283,9 +287,9 @@
       parts.push(srcBox);
     }
 
-    if (found) {
-      parts.push(h('p.source', h('a', { href: Lookup.pageUrl(res.word, res.lang), target: '_blank', rel: 'noopener' }, 'Article complet sur le Wiktionnaire', icon('external'))));
-    }
+    parts.push(h('p.source',
+      h('a', { href: wordReferenceUrl(res.word, res.lang), target: '_blank', rel: 'noopener' }, 'WordReference', icon('external')),
+      found ? h('a', { href: Lookup.pageUrl(res.word, res.lang), target: '_blank', rel: 'noopener' }, 'Wiktionnaire', icon('external')) : null));
 
     box.replaceChildren(h('article.result', parts));
 
@@ -318,9 +322,17 @@
     return wrap;
   }
 
+  /* WordReference n'a pas d'API ouverte aux pages web : on y renvoie par un
+     lien, qui ouvre l'article du mot dans le navigateur. */
+  function wordReferenceUrl(word, l) {
+    return 'https://www.wordreference.com/' + l + 'fr/' + encodeURIComponent(word);
+  }
+
   function dueText(c) {
     var ms = c.due - Date.now();
     if (ms <= 0) return 'maintenant';
+    var t = Store.nextDayStart(Date.now());
+    if (c.due >= t && c.due < t + 24 * 3600 * 1000) return 'demain';
     return 'dans ' + Store.span(ms);
   }
 
@@ -357,6 +369,7 @@
   /* ================================================================ listes */
 
   function renderDecks() {
+    renderReminder($('#reminder-msg').textContent);
     $('#deck-list').replaceChildren.apply($('#deck-list'), ['en', 'es'].map(function (l) {
       var s = Store.stats(l);
       var todo = s.due + s.fresh;
@@ -371,6 +384,46 @@
         h('button.btn' + (todo ? '.primary' : ''), { type: 'button', disabled: !todo, onclick: function () { startReview(l); } }, 'Réviser'));
     }));
     updateBadge();
+  }
+
+  /* ================================================================ rappel */
+
+  function renderReminder(msg) {
+    var box = $('#reminder');
+    $('#reminder-msg').textContent = msg || '';
+    var sup = Reminder.support();
+    if (sup === 'needs-install') {
+      box.replaceChildren(h('p.hint', 'Pour recevoir un rappel, ajoutez Lexique à l\'écran d\'accueil (Partager › Sur l\'écran d\'accueil), puis ouvrez-le depuis son icône.'));
+      return;
+    }
+    if (sup !== 'ok') {
+      box.replaceChildren(h('p.hint', 'Les notifications ne sont pas disponibles dans ce navigateur.'));
+      return;
+    }
+    var select = h('select.hour', { 'aria-label': 'Heure du rappel' }, Array.apply(null, Array(24)).map(function (_, i) {
+      return h('option', { value: i, selected: i === Reminder.hour }, i + ' h');
+    }));
+    var on = Reminder.on;
+    select.addEventListener('change', function () {
+      var hour = Number(select.value);
+      if (on) Reminder.setHour(hour).then(function () { renderReminder('Rappel déplacé à ' + hour + ' h.'); });
+      else Reminder.setHour(hour);
+    });
+    var busy = false;
+    var btn = h('button.btn' + (on ? '' : '.primary'), { type: 'button', onclick: function () {
+      if (busy) return;
+      busy = true; btn.disabled = true;
+      // Pas d'attente avant enable() : iOS ne montre la demande d'autorisation que dans le geste.
+      var p = on ? Reminder.disable() : Reminder.enable(Number(select.value));
+      p.then(function () {
+        renderReminder(on ? 'Rappel désactivé.' : 'Rappel activé. Une notification de confirmation arrive.');
+      }, function (err) {
+        renderReminder(err && err.message ? err.message : 'Activation impossible.');
+      });
+    } }, on ? 'Désactiver' : 'Activer');
+    box.replaceChildren(
+      h('p.hint', on ? 'Une notification chaque jour, s\'il y a des cartes à réviser.' : 'Une notification chaque jour à l\'heure choisie, seulement s\'il y a des cartes à réviser.'),
+      h('div.actions.reminder-row', h('label.reminder-hour', on ? 'Chaque jour à ' : 'À ', select), btn));
   }
 
   $('#export').addEventListener('click', function () {
@@ -428,7 +481,7 @@
           });
         } },
         h('span.row-main', h('span.row-word', { lang: c.lang }, c.word), h('span.row-sub', (c.back.split('\n')[0] || '—').replace(/^[^·]*·\s*/, ''))),
-        h('span.row-meta', c.state === 'new' ? 'nouveau' : dueText(c))));
+        h('span.row-meta', c.state === 'new' ? 'nouveau' : (Store.levelOf(c) ? 'niveau ' + Store.levelOf(c) + ' · ' : '') + dueText(c))));
       }
       row();
       return li;
@@ -439,8 +492,14 @@
 
   var session = null;
 
+  /* Une séance : chaque carte y passe au plus deux fois. Une carte ratée
+     revient quelques cartes plus loin pour un second essai ; à ce second
+     passage, quelle que soit la réponse, elle sort de la séance (ratée, elle
+     est reprise le lendemain). La séance s'arrête quand la file est vide. */
+  var MAX_PASSES = 2;
+
   function startReview(l) {
-    session = { lang: l, queue: Store.queue(l), done: 0, revealed: false, againIds: {} };
+    session = { lang: l, queue: Store.queue(l), passes: {}, seen: 0, tomorrow: 0, revealed: false };
     $('#review-title').textContent = LANG_NAME[l];
     show('review');
     nextCard();
@@ -454,6 +513,8 @@
 
   $('#review-close').addEventListener('click', closeReview);
 
+  function isLastPass(id) { return (session.passes[id] || 0) + 1 >= MAX_PASSES; }
+
   function nextCard() {
     var s = session;
     $('#review-left').textContent = s.queue.length || '';
@@ -464,7 +525,7 @@
     s.revealed = false;
     $('#review-card').replaceChildren(h('div.flash', { lang: c.lang, onclick: reveal },
       h('p.flash-word', c.word),
-      c.state === 'new' ? h('p.flash-state', 'nouveau') : null));
+      c.state === 'new' ? h('p.flash-state', 'nouveau') : s.passes[c.id] ? h('p.flash-state', 'deuxième passage') : null));
     $('#review-actions').replaceChildren(h('button.btn.primary.wide', { type: 'button', onclick: reveal }, 'Afficher la réponse'));
   }
 
@@ -479,47 +540,57 @@
         c.back ? h('p.back', c.back) : h('p.back.muted', 'Verso vide — touchez « Modifier » pour le compléter.'),
         c.example ? h('p.ex', { lang: c.lang }, c.example) : null,
         c.note ? h('p.note', c.note) : null),
-      h('button.link.edit-link', { type: 'button', onclick: function () {
-        openEditor($('#review-card'), c, function (what) {
-          if (what === 'removed') { s.queue.shift(); nextCard(); return; }
-          s.revealed = false; reveal();
-        });
-      } }, 'Modifier'));
+      h('p.card-links',
+        h('button.link', { type: 'button', onclick: function () {
+          openEditor($('#review-card'), c, function (what) {
+            if (what === 'removed') { s.queue.shift(); nextCard(); return; }
+            s.revealed = false; reveal();
+          });
+        } }, 'Modifier'),
+        h('a.link', { href: wordReferenceUrl(c.word, c.lang), target: '_blank', rel: 'noopener' }, 'WordReference')));
     $('#review-card').replaceChildren(face);
 
-    var p = Store.preview(c);
     var now = Date.now();
+    var last = isLastPass(c.id);
+    var p = Store.preview(c, now, last);
+    var tomorrow = Store.nextDayStart(now);
     var labels = [['again', 'À revoir'], ['hard', 'Difficile'], ['good', 'Bien'], ['easy', 'Facile']];
     $('#review-actions').replaceChildren(h('div.grades', labels.map(function (g, i) {
+      var due = p[g[0]].due;
       return h('button.grade.g-' + g[0], { type: 'button', onclick: function () { grade(g[0]); }, 'aria-keyshortcuts': String(i + 1) },
         h('span.grade-label', g[1]),
-        h('span.grade-ivl.num', Store.span(p[g[0]].due - now)));
+        h('span.grade-ivl.num', due === tomorrow ? 'demain' : Store.span(due - now)));
     })));
   }
 
   function grade(g) {
     var s = session;
     if (!s || !s.revealed) return;
-    var c = Store.answer(s.card.id, g);
+    var id = s.card.id;
+    var last = isLastPass(id);
+    if (!s.passes[id]) s.seen++;
+    s.passes[id] = (s.passes[id] || 0) + 1;
+    var c = Store.answer(id, g, Date.now(), last);
     s.queue.shift();
-    s.done++;
-    // Cartes en apprentissage : elles reviennent dans la séance, au plus tôt
-    // quelques cartes plus loin, sinon en fin de file.
-    if (c.due - Date.now() < 20 * 60 * 1000) {
-      var pos = Math.min(s.queue.length, c.due - Date.now() < 2 * 60 * 1000 ? 3 : 6);
-      s.queue.splice(pos, 0, c.id);
+    if (c.state !== 'review') {
+      if (last) s.tomorrow++;
+      // Pas encore sue : second essai quelques cartes plus loin.
+      else s.queue.splice(Math.min(s.queue.length, 3), 0, id);
     }
     updateBadge();
     nextCard();
   }
 
   function finish() {
-    var st = Store.stats(session.lang, Date.now() + 24 * 3600 * 1000);
+    var s = session;
+    var later = Store.stats(s.lang, Store.nextDayStart(Date.now()) + 3600 * 1000);
+    var lines = [s.seen + (s.seen > 1 ? ' cartes revues.' : ' carte revue.')];
+    if (s.tomorrow) lines.push(s.tomorrow + (s.tomorrow > 1 ? ' ratées deux fois, reprises demain.' : ' ratée deux fois, reprise demain.'));
+    if (later.due) lines.push('Demain : ' + later.due + ' à revoir' + (later.fresh ? ', et ' + later.fresh + (later.fresh > 1 ? ' nouvelles.' : ' nouvelle.') : '.'));
     $('#review-left').textContent = '';
     $('#review-card').replaceChildren(h('div.finished',
       h('p.finished-title', 'Séance terminée'),
-      h('p.hint', session.done + (session.done > 1 ? ' cartes revues.' : ' carte revue.') +
-        (st.due ? ' Demain : ' + st.due + ' à revoir.' : ''))));
+      lines.map(function (t) { return h('p.hint', t); })));
     $('#review-actions').replaceChildren(h('button.btn.wide', { type: 'button', onclick: closeReview }, 'Retour aux listes'));
   }
 
