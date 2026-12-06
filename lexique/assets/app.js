@@ -72,11 +72,15 @@
     });
   });
 
+  /* Appelée après tout changement des cartes : pastille de l'onglet, chiffre
+     sur l'icône de l'application installée, et calendrier du rappel. */
   function updateBadge() {
     var n = Store.stats('en').due + Store.stats('es').due;
     var b = $('#tab-badge');
     b.hidden = !n;
     b.textContent = n > 99 ? '99+' : n;
+    if (navigator.setAppBadge) (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(function () {});
+    Reminder.sync();
   }
 
   /* ================================================================ chercher */
@@ -365,6 +369,7 @@
   /* ================================================================ listes */
 
   function renderDecks() {
+    renderReminder($('#reminder-msg').textContent);
     $('#deck-list').replaceChildren.apply($('#deck-list'), ['en', 'es'].map(function (l) {
       var s = Store.stats(l);
       var todo = s.due + s.fresh;
@@ -379,6 +384,46 @@
         h('button.btn' + (todo ? '.primary' : ''), { type: 'button', disabled: !todo, onclick: function () { startReview(l); } }, 'Réviser'));
     }));
     updateBadge();
+  }
+
+  /* ================================================================ rappel */
+
+  function renderReminder(msg) {
+    var box = $('#reminder');
+    $('#reminder-msg').textContent = msg || '';
+    var sup = Reminder.support();
+    if (sup === 'needs-install') {
+      box.replaceChildren(h('p.hint', 'Pour recevoir un rappel, ajoutez Lexique à l\'écran d\'accueil (Partager › Sur l\'écran d\'accueil), puis ouvrez-le depuis son icône.'));
+      return;
+    }
+    if (sup !== 'ok') {
+      box.replaceChildren(h('p.hint', 'Les notifications ne sont pas disponibles dans ce navigateur.'));
+      return;
+    }
+    var select = h('select.hour', { 'aria-label': 'Heure du rappel' }, Array.apply(null, Array(24)).map(function (_, i) {
+      return h('option', { value: i, selected: i === Reminder.hour }, i + ' h');
+    }));
+    var on = Reminder.on;
+    select.addEventListener('change', function () {
+      var hour = Number(select.value);
+      if (on) Reminder.setHour(hour).then(function () { renderReminder('Rappel déplacé à ' + hour + ' h.'); });
+      else Reminder.setHour(hour);
+    });
+    var busy = false;
+    var btn = h('button.btn' + (on ? '' : '.primary'), { type: 'button', onclick: function () {
+      if (busy) return;
+      busy = true; btn.disabled = true;
+      // Pas d'attente avant enable() : iOS ne montre la demande d'autorisation que dans le geste.
+      var p = on ? Reminder.disable() : Reminder.enable(Number(select.value));
+      p.then(function () {
+        renderReminder(on ? 'Rappel désactivé.' : 'Rappel activé. Une notification de confirmation arrive.');
+      }, function (err) {
+        renderReminder(err && err.message ? err.message : 'Activation impossible.');
+      });
+    } }, on ? 'Désactiver' : 'Activer');
+    box.replaceChildren(
+      h('p.hint', on ? 'Une notification chaque jour, s\'il y a des cartes à réviser.' : 'Une notification chaque jour à l\'heure choisie, seulement s\'il y a des cartes à réviser.'),
+      h('div.actions.reminder-row', h('label.reminder-hour', on ? 'Chaque jour à ' : 'À ', select), btn));
   }
 
   $('#export').addEventListener('click', function () {

@@ -58,6 +58,22 @@ n'est à revoir avant le lendemain : on ne peut pas tourner en boucle.
 Les journées changent à 4 h du matin. 20 nouvelles cartes par jour et par
 liste au plus.
 
+## Rappel quotidien
+
+Écran Réviser › Rappel quotidien : une notification chaque jour à l'heure
+choisie, seulement s'il y a des cartes à revoir ou des nouvelles qui
+attendent (« 12 cartes à revoir et 5 nouvelles. »). Toucher la notification
+ouvre les listes ; le chiffre sur l'icône donne les cartes à revoir.
+
+Sur iPhone, il faut l'application ajoutée à l'écran d'accueil (iOS 16.4 et
+plus) : Safari seul ne reçoit pas de notifications.
+
+L'envoi est fait par le serveur de l'application Tâches
+(`todo-app/worker/lexique.ts`). Le téléphone lui confie son abonnement push,
+l'heure choisie et, pour les trois semaines à venir, le nombre de cartes à
+revoir et de nouvelles jour par jour — des nombres, jamais les mots. Ce
+calendrier est renvoyé à chaque changement (`assets/reminder.js`).
+
 ## Données
 
 Tout reste dans le `localStorage` de l'appareil (clé `lexique.v1`). Sur
@@ -73,6 +89,7 @@ d'un appareil à l'autre.
 | --- | --- |
 | `assets/lookup.js` | interrogation et lecture des dictionnaires |
 | `assets/store.js` | cartes, planification, historique, sauvegarde |
+| `assets/reminder.js` | rappel quotidien : abonnement push, calendrier envoyé au serveur |
 | `assets/app.js` | interface |
 | `assets/styles.css` | styles (clair / sombre selon le système) |
-| `sw.js` | hors ligne : réseau d'abord pour le code, cache en repli |
+| `sw.js` | hors ligne (réseau d'abord, cache en repli) ; affiche le rappel |

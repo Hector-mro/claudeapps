@@ -172,4 +172,7 @@ npm run db:migrate:remote
 npm run worker:deploy
 ```
 
-Changer de paire oblige chaque téléphone à réactiver les notifications.
+La clé publique est aussi recopiée dans `../lexique/assets/reminder.js` (le
+rappel quotidien de Lexique passe par ce même Worker, voir
+`worker/lexique.ts`). Changer de paire oblige chaque téléphone à réactiver
+les notifications, dans les deux applications.

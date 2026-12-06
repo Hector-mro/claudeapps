@@ -2,7 +2,9 @@
 // Worker cross-origin; the data lives in D1 (`migrations/`). One shared access
 // code (the `ACCESS_KEY` secret), no accounts. Sync model: `src/sync/diff.ts`.
 // Also sends the push notifications (`notifications.ts`): from a cron trigger,
-// and right after a sync that brings tasks added for the other person.
+// and right after a sync that brings tasks added for the other person. And the
+// daily reminder of Lexique, another app of the site (`lexique.ts`): its two
+// routes come before the access-code check, Lexique having no code.
 import type { SyncChanges, SyncSnapshot } from '../src/types'
 import { parseChanges, parsePushSubscribeBody } from '../src/validation'
 import {
@@ -15,6 +17,7 @@ import {
   sendWelcome,
   type NotifyEnv,
 } from './notifications'
+import { deleteReminder, isPushServiceEndpoint, parseReminderBody, runLexique, saveReminder } from './lexique'
 
 interface Env extends NotifyEnv {
   /** The shared access code — `wrangler secret put ACCESS_KEY`. */
@@ -33,6 +36,21 @@ export default {
 
     const { pathname } = new URL(request.url)
     if (pathname === '/api/health') return json({ ok: true })
+
+    if (pathname === '/api/lexique/reminder' && request.method === 'POST') {
+      const body = parseReminderBody(await request.json().catch(() => null))
+      if (!body) return json({ error: 'bad_request' }, 400)
+      const saved = await saveReminder(env, body, Date.now())
+      return saved === 'ok' ? json({ ok: true }) : json({ error: 'full' }, 503)
+    }
+
+    if (pathname === '/api/lexique/reminder/delete' && request.method === 'POST') {
+      const body: unknown = await request.json().catch(() => null)
+      const endpoint = typeof body === 'object' && body !== null ? (body as Record<string, unknown>).endpoint : null
+      if (!isPushServiceEndpoint(endpoint)) return json({ error: 'bad_request' }, 400)
+      await deleteReminder(env, endpoint)
+      return json({ ok: true })
+    }
 
     // A wrong code gets the same 404 as an unknown route: no hint that anything is here.
     if (!(await isAuthorized(request, env))) return json({ error: 'not_found' }, 404)
@@ -73,6 +91,7 @@ export default {
 
   scheduled(controller, env, ctx) {
     ctx.waitUntil(runNotifications(env, controller.scheduledTime))
+    ctx.waitUntil(runLexique(env, controller.scheduledTime))
   },
 } satisfies ExportedHandler<Env>
 

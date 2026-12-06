@@ -92,3 +92,14 @@ Web Push to the installed app (iOS 16.4+ home-screen apps get it; iPhone Safari 
   - Every push must show a notification (no silent push), so the badge can only change while the app is open or when a notification arrives. That's why it counts tasks due *today or earlier* (`countBadge`), a number that only moves at midnight, rather than only overdue ones.
 - `main.tsx` registers the service worker only in production builds; turning notifications on registers it in dev too.
 - Tests: `worker/webpush.test.ts` and `worker/notifications.test.ts` (both `@vitest-environment node`, hence the `localStorage` guard in `setupTests.ts`), `src/notify.test.ts`, `src/push.test.ts`, `src/components/NotificationSettings.test.tsx`.
+
+## Lexique reminder
+
+The same Worker also sends the daily reminder of **Lexique** (`../lexique/`, a static app of the same site with no account and no access code). `worker/lexique.ts`, table `lexique_reminders` (`migrations/0003_lexique.sql`).
+
+- Routes `POST /api/lexique/reminder` (`{ endpoint, keys, timeZone, hour, days, welcome }`, upsert by endpoint) and `POST /api/lexique/reminder/delete` (`{ endpoint }`) are handled **before** the access-code check. The subscription endpoint, known only to the phone, identifies the row. Since these routes are open, `parseReminderBody` only accepts endpoints on known push-service hosts (Apple, FCM, Mozilla, Windows), so the Worker can't be used to POST to arbitrary URLs, and `saveReminder` caps the table at `MAX_REMINDERS` rows.
+- `days` is computed by the phone (`lexique/assets/reminder.js`) and re-sent on every change: for the next 21 local dates, how many cards will be due and how many new ones wait, at the reminder hour, if nothing is reviewed meanwhile. Numbers only, never words.
+- `runLexique`, called from `scheduled` next to `runNotifications`: the pure `planLexique` sends at the first tick within 3 h of the chosen local hour, once per local day (`last_sent_date`), and nothing when there's nothing to review. A date missing from `days` (phone not opened for weeks) falls back to the latest earlier date (`countsFor`), a lower bound since due cards only pile up.
+- It shares the VAPID pair with todo-app: the public key is copied in `lexique/assets/reminder.js`. Changing the pair means updating it there too.
+- Tests: `worker/lexique.test.ts`.
+
