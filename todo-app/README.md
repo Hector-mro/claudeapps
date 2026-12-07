@@ -172,6 +172,12 @@ npm run db:migrate:remote
 npm run worker:deploy
 ```
 
+Le même Worker sert aussi **Ciné-club** (`../letterboxd/`, voir
+`worker/letterboxd.ts`) : la migration `0004_letterboxd.sql` et le second
+déclencheur cron (`2-57/5 * * * *`) arrivent avec `npm run db:migrate:remote`
+puis `npm run worker:deploy` (et `npx wrangler triggers deploy` si le
+nouveau déclencheur ne part pas).
+
 La clé publique est aussi recopiée dans `../lexique/assets/reminder.js` (le
 rappel quotidien de Lexique passe par ce même Worker, voir
 `worker/lexique.ts`). Changer de paire oblige chaque téléphone à réactiver

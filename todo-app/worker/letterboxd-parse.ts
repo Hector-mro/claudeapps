@@ -1,0 +1,215 @@
+// Lecture des pages Letterboxd, sans dépendance ni DOM : des expressions
+// régulières sur le texte. Pures, donc testées sans réseau
+// (letterboxd-parse.test.ts).
+//
+// Le flux RSS (`/<pseudo>/rss/`) est fait pour être lu par des programmes et
+// répond toujours. Les pages HTML (grille de films, liste d'envies, profil,
+// page d'un film) peuvent être protégées par un défi anti-robot : `isChallenge`
+// le reconnaît, et le Worker cesse alors de les demander (il ne cherche pas à
+// le contourner). Leur balisage a changé avec les années : chaque lecteur
+// accepte l'ancienne forme (`data-film-slug`) et la nouvelle (`data-item-slug`).
+
+export interface RssEntry {
+  slug: string
+  title: string
+  year: number | null
+  rating: number | null
+  tmdb: number | null
+  /** Date de publication (ms) : la plus récente l'emporte pour un même film. */
+  at: number
+}
+
+export interface RssFeed {
+  displayName: string | null
+  entries: RssEntry[]
+}
+
+export interface GridItem {
+  slug: string
+  title: string | null
+  year: number | null
+  rating: number | null
+}
+
+export interface GridPage {
+  items: GridItem[]
+  hasNext: boolean
+}
+
+export interface FilmPage {
+  title: string | null
+  year: number | null
+  avg: number | null
+}
+
+export interface MemberHit {
+  username: string
+  displayName: string
+}
+
+const USERNAME_RE = /^[a-z0-9_]{2,30}$/
+
+/** Un pseudo Letterboxd : lettres, chiffres, tiret bas. Rendu en minuscules, ou null. */
+export function normalizeUsername(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const u = value.trim().replace(/^@/, '').toLowerCase()
+  return USERNAME_RE.test(u) ? u : null
+}
+
+/** Titre + année réduits à une forme comparable : « Amélie|2001 » → « amelie|2001 ». */
+export function normTitle(title: string, year: number | null): string {
+  const t = title
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+  return `${t}|${year ?? ''}`
+}
+
+export function decodeEntities(text: string): string {
+  return text
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n: string) => String.fromCodePoint(parseInt(n, 16)))
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+}
+
+function tag(xml: string, name: string): string | null {
+  const m = xml.match(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`))
+  return m ? decodeEntities(m[1]).trim() : null
+}
+
+function toYear(value: string | null | undefined): number | null {
+  if (!value) return null
+  const y = Number(value)
+  return Number.isInteger(y) && y >= 1870 && y <= 2100 ? y : null
+}
+
+function toRating(value: number): number | null {
+  return Number.isFinite(value) && value >= 0.5 && value <= 5 ? Math.round(value * 2) / 2 : null
+}
+
+/** Le slug d'un film dans un lien `…/film/<slug>/…`. */
+export function slugFromLink(link: string): string | null {
+  const m = link.match(/\/film\/([a-z0-9-]+)\//)
+  return m ? m[1] : null
+}
+
+export function parseRss(xml: string): RssFeed {
+  const channelTitle = tag(xml.split('<item>')[0], 'title')
+  const displayName = channelTitle ? channelTitle.replace(/^Letterboxd\s*-\s*/, '').trim() || null : null
+  const entries: RssEntry[] = []
+  for (const chunk of xml.split('<item>').slice(1)) {
+    const item = chunk.split('</item>')[0]
+    const link = tag(item, 'link')
+    const slug = link ? slugFromLink(link) : null
+    const title = tag(item, 'letterboxd:filmTitle')
+    // Les listes et autres publications n'ont pas de film : ignorées.
+    if (!slug || !title) continue
+    const rating = tag(item, 'letterboxd:memberRating')
+    const tmdb = Number(tag(item, 'tmdb:movieId'))
+    const pub = Date.parse(tag(item, 'pubDate') ?? '')
+    entries.push({
+      slug,
+      title,
+      year: toYear(tag(item, 'letterboxd:filmYear')),
+      rating: rating === null ? null : toRating(Number(rating)),
+      tmdb: Number.isInteger(tmdb) && tmdb > 0 ? tmdb : null,
+      at: Number.isFinite(pub) ? pub : 0,
+    })
+  }
+  return { displayName, entries }
+}
+
+/** Le défi anti-robot de Cloudflare (ou un refus) plutôt que la page demandée. */
+export function isChallenge(status: number, headers: Headers, body: string): boolean {
+  if (status === 403 || status === 429 || status === 503) return true
+  if (headers.get('cf-mitigated')) return true
+  return /<title>\s*Just a moment/i.test(body.slice(0, 2000))
+}
+
+function attr(chunk: string, names: string[]): string | null {
+  for (const name of names) {
+    const m = chunk.match(new RegExp(`${name}="([^"]*)"`))
+    if (m) return decodeEntities(m[1])
+  }
+  return null
+}
+
+/** Découpe « Parasite (2019) » en titre et année. */
+function splitNameYear(name: string): { title: string; year: number | null } {
+  const m = name.match(/^(.*?)\s*\((\d{4})\)\s*$/)
+  return m ? { title: m[1], year: toYear(m[2]) } : { title: name, year: null }
+}
+
+/**
+ * Une page de grille de films : `/<pseudo>/films/page/N/` (notes dans
+ * `rated-N`, en demi-étoiles) ou `/<pseudo>/watchlist/page/N/`.
+ */
+export function parseGrid(html: string): GridPage {
+  const items: GridItem[] = []
+  const seen = new Set<string>()
+  // Chaque affiche commence par un <li> ; on lit le morceau jusqu'au suivant.
+  for (const chunk of html.split(/<li\b/).slice(1)) {
+    const slug = attr(chunk, ['data-item-slug', 'data-film-slug'])
+    if (!slug || !/^[a-z0-9-]+$/.test(slug) || seen.has(slug)) continue
+    seen.add(slug)
+    const full = attr(chunk, ['data-item-full-display-name', 'data-item-name'])
+    const alt = chunk.match(/<img[^>]*\balt="([^"]*)"/)
+    const named = full ? splitNameYear(full) : { title: alt ? decodeEntities(alt[1]) : null, year: null }
+    const rated = chunk.match(/\brated-(\d{1,2})\b/)
+    items.push({
+      slug,
+      title: named.title,
+      year: named.year,
+      rating: rated ? toRating(Number(rated[1]) / 2) : null,
+    })
+  }
+  const hasNext = /class="next"/.test(html) || /class="[^"]*\bpaginate-next\b/.test(html)
+  return { items, hasNext }
+}
+
+/** Les favoris de la page de profil, dans leur ordre. */
+export function parseFavorites(html: string): string[] | null {
+  const start = html.search(/id="favourites"|id="favorites"/)
+  if (start < 0) return null
+  const section = html.slice(start, start + 20000).split('</section>')[0]
+  const slugs: string[] = []
+  for (const m of section.matchAll(/data-(?:item|film)-slug="([a-z0-9-]+)"/g)) {
+    if (!slugs.includes(m[1])) slugs.push(m[1])
+  }
+  return slugs.slice(0, 4)
+}
+
+export function parseFilmPage(html: string): FilmPage {
+  const og = html.match(/<meta property="og:title" content="([^"]*)"/)
+  const named = og ? splitNameYear(decodeEntities(og[1])) : { title: null, year: null }
+  let avg: number | null = null
+  const meta = html.match(/<meta name="twitter:data2" content="([\d.]+) out of 5"/)
+  const ld = html.match(/"ratingValue"\s*:\s*([\d.]+)/)
+  const raw = meta ? Number(meta[1]) : ld ? Number(ld[1]) : NaN
+  if (Number.isFinite(raw) && raw > 0 && raw <= 5) avg = Math.round(raw * 100) / 100
+  return { title: named.title, year: named.year, avg }
+}
+
+/** Les résultats de `/s/search/members/<q>/`. */
+export function parseMemberSearch(html: string): MemberHit[] {
+  const hits: MemberHit[] = []
+  for (const chunk of html.split(/<li\b/).slice(1)) {
+    const link = chunk.match(/<a[^>]*href="\/([a-z0-9_]{2,30})\/"[^>]*class="[^"]*\bname\b[^"]*"[^>]*>([\s\S]*?)<\/a>/)
+      ?? chunk.match(/<a[^>]*class="[^"]*\bname\b[^"]*"[^>]*href="\/([a-z0-9_]{2,30})\/"[^>]*>([\s\S]*?)<\/a>/)
+    if (!link) continue
+    const username = link[1]
+    if (hits.some((h) => h.username === username)) continue
+    const displayName = decodeEntities(link[2].replace(/<[^>]+>/g, '')).trim() || username
+    hits.push({ username, displayName })
+  }
+  return hits
+}

@@ -1,0 +1,72 @@
+# 🎞️ Ciné-club
+
+Les notes Letterboxd d'un groupe d'amis, comparées : la feuille « Statistiques
+Letterboxd entre amis » devenue application, à ajouter à l'écran d'accueil.
+
+## Usage
+
+- **Groupes** : un groupe a un nom et des comptes Letterboxd. Chaque groupe a
+  sa propre feuille, où seuls ses membres apparaissent.
+- **Ajouter un membre** : taper un pseudo ou un nom ; la liste propose les
+  comptes trouvés sur Letterboxd, on touche le bon. Un pseudo qui n'existe
+  pas ne peut donc pas être ajouté.
+- **Partager** : écran Membres → Partager. Ouvrir le lien ajoute le groupe à
+  ce téléphone. Pas de compte : quiconque a le lien voit et modifie le groupe.
+- **Hors ligne** : la dernière version reçue de chaque groupe reste lisible.
+
+## La feuille
+
+Mêmes analyses que la feuille d'origine, calculées sur le téléphone
+(`assets/stats.js`) :
+
+1. **Profils de notation** : nombre de notes, moyenne, médiane, écart-type,
+   part de 4★ et plus, répartition des demi-étoiles.
+2. **Paires** : films communs, corrélation de Spearman, qui note plus haut,
+   désaccord moyen ; les plus gros désaccords.
+3. **Face au public** : écart à la moyenne Letterboxd, test de Wilcoxon,
+   pente, corrélation ; les avis les plus à contre-courant.
+4. **Favoris** : ceux du profil (sinon les 4 mieux notés) et ce qu'en pensent
+   les autres.
+5. **Sévérité** : modèle mixte `note ~ personne + (1 | film)`, ajusté par
+   maximum de vraisemblance, avec marge d'erreur.
+6. **Époques** : notes par décennie de sortie.
+7. **Envies** : listes d'envies, envies communes, proximité (Jaccard),
+   films à voir en priorité.
+
+## D'où viennent les données
+
+Le serveur est le Worker de Tâches (`../todo-app/worker/letterboxd.ts`),
+qui garde les groupes et relit chaque membre une fois par semaine :
+
+- son **flux RSS** (`letterboxd.com/<pseudo>/rss/`) : ses 50 dernières
+  entrées de journal. Il répond toujours ;
+- les **pages de son profil** (tous ses films notés, sa liste d'envies, ses
+  favoris) et la **page de chaque film** (moyenne Letterboxd), quand
+  Letterboxd les laisse lire. Elles peuvent être protégées par un défi
+  anti-robot : le serveur s'arrête alors un jour, sans chercher à le
+  contourner ;
+- son **export Letterboxd**, importé depuis l'écran Membres quand les pages
+  restent fermées : sur letterboxd.com, *Settings → Data → Export your data*,
+  puis « Importer » sur sa ligne (l'archive .zip entière, ou `ratings.csv` et
+  `watchlist.csv`). L'archive est lue dans le téléphone ; seules les notes,
+  la liste d'envies et les favoris sont envoyés. Les nouvelles notes s'y
+  ajoutent ensuite chaque semaine par le flux.
+
+La feuille indique pour qui seul le flux est lu.
+
+## Fichiers
+
+- `index.html`, `manifest.webmanifest`, `sw.js`, `icons/` : l'application
+  installable ; `sw.js` met en cache l'application (réseau d'abord).
+- `assets/app.js` : écrans et rendu ; `assets/api.js` : appels au serveur et
+  mémoire du téléphone (`cineclub.groups`, `cineclub.group.<id>`) ;
+  `assets/stats.js` : les calculs, purs ; `assets/export.js` : lecture de
+  l'export (ZIP et CSV, sans bibliothèque).
+- `assets/fonts/` : Source Serif 4 (licence OFL), pour les titres.
+- `tests/stats.test.mjs` : `node --test letterboxd/tests/stats.test.mjs`
+  (lancé aussi avant chaque publication ; non publié).
+
+En développement, `localStorage['cineclub.api'] = 'http://127.0.0.1:8787'`
+fait parler l'application au Worker local (`npm run worker:dev` dans
+`todo-app/`) ; `LETTERBOXD_ORIGIN` dans `todo-app/.dev.vars` peut le faire
+lire un faux Letterboxd local.

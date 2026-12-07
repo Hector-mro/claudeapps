@@ -2,7 +2,7 @@
 
 Un dépôt, plusieurs petites applications web autonomes, chacune installable
 sur l'écran d'accueil et fonctionnant ensuite hors ligne, ses données
-restant sur l'appareil (seule `todo-app/` sait les partager entre appareils). La plupart n'ont **ni serveur, ni dépendance, ni
+restant sur l'appareil (seules `todo-app/` et `letterboxd/` passent par un serveur). La plupart n'ont **ni serveur, ni dépendance, ni
 build** : du HTML, du CSS et du JavaScript, servis tels quels par GitHub
 Pages (voir les règles plus bas). `todo-app/` est l'exception « buildée » qui
 reste servie sur ce même site — voir plus bas.
@@ -12,6 +12,7 @@ reste servie sur ce même site — voir plus bas.
 | 🕵️ **Undercover** | Le jeu de bluff et de déduction, à plusieurs autour d'un seul téléphone. | [`undercover/`](undercover/) |
 | ♜ **Coordonnées** | Entraînement aux coordonnées de l'échiquier : trouver, nommer, couleur — avec statistiques par case. | [`chess-coords/`](chess-coords/) |
 | 📖 **Lexique** | Chercher un mot anglais ou espagnol en lisant, puis l'apprendre en cartes à répétition espacée. | [`lexique/`](lexique/) |
+| 🎞️ **Ciné-club** | Statistiques Letterboxd entre amis, par groupe : profils de notation, goûts communs, sévérité, envies partagées. | [`letterboxd/`](letterboxd/) |
 | 🍃 **Tâches** | Liste de tâches sobre avec échéances, difficulté et une pointe de progression (série de jours, niveau). | [`todo-app/`](todo-app/) |
 | 🏠 **Maison** | Tâches ménagères d'un foyer de deux adultes : un écran mural en lecture seule, une interface téléphone. | [`maison/`](maison/) |
 
@@ -20,7 +21,7 @@ reste servie sur ce même site — voir plus bas.
 Le site est servi par **GitHub Pages**, source **GitHub Actions**
 ([`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml)).
 À chaque push sur la branche par défaut, le workflow copie `index.html`,
-`.nojekyll`, `undercover/`, `chess-coords/` et `lexique/` tels quels, build `todo-app/`
+`.nojekyll`, `undercover/`, `chess-coords/`, `lexique/` et `letterboxd/` tels quels, build `todo-app/`
 avec Vite, puis publie l'ensemble :
 
 ```
@@ -28,6 +29,7 @@ https://hector-mro.github.io/claudeapps/                 le portail
 https://hector-mro.github.io/claudeapps/undercover/
 https://hector-mro.github.io/claudeapps/chess-coords/
 https://hector-mro.github.io/claudeapps/lexique/
+https://hector-mro.github.io/claudeapps/letterboxd/
 https://hector-mro.github.io/claudeapps/todo-app/
 ```
 

@@ -4,7 +4,9 @@
 // Also sends the push notifications (`notifications.ts`): from a cron trigger,
 // and right after a sync that brings tasks added for the other person. And the
 // daily reminder of Lexique, another app of the site (`lexique.ts`): its two
-// routes come before the access-code check, Lexique having no code.
+// routes come before the access-code check, Lexique having no code. Same for
+// Ciné-club (`letterboxd.ts`, Letterboxd stats between friends), whose groups
+// open by an unguessable id and which refreshes its data on its own cron.
 import type { SyncChanges, SyncSnapshot } from '../src/types'
 import { parseChanges, parsePushSubscribeBody } from '../src/validation'
 import {
@@ -18,10 +20,16 @@ import {
   type NotifyEnv,
 } from './notifications'
 import { deleteReminder, isPushServiceEndpoint, parseReminderBody, runLexique, saveReminder } from './lexique'
+import { handleLetterboxd, runLetterboxd } from './letterboxd'
+
+/** Must match the second entry of `triggers.crons` in wrangler.jsonc. */
+const LETTERBOXD_CRON = '2-57/5 * * * *'
 
 interface Env extends NotifyEnv {
   /** The shared access code — `wrangler secret put ACCESS_KEY`. */
   ACCESS_KEY: string
+  /** Development only: a local fake Letterboxd for Ciné-club (`worker/letterboxd.ts`). */
+  LETTERBOXD_ORIGIN?: string
   /** Comma-separated origins allowed to call the API: the Pages site (localhost in `.dev.vars`). */
   ALLOWED_ORIGIN: string
 }
@@ -65,6 +73,9 @@ export default {
       }
     }
 
+    const letterboxd = await handleLetterboxd(request, env, ctx, pathname, json)
+    if (letterboxd) return letterboxd
+
     // A wrong code gets the same 404 as an unknown route: no hint that anything is here.
     if (!(await isAuthorized(request, env))) return json({ error: 'not_found' }, 404)
 
@@ -103,6 +114,11 @@ export default {
   },
 
   scheduled(controller, env, ctx) {
+    // Ciné-club has its own trigger: a slow Letterboxd can't hold up the notifications.
+    if (controller.cron === LETTERBOXD_CRON) {
+      ctx.waitUntil(runLetterboxd(env, controller.scheduledTime))
+      return
+    }
     ctx.waitUntil(runNotifications(env, controller.scheduledTime))
     ctx.waitUntil(runLexique(env, controller.scheduledTime))
   },
