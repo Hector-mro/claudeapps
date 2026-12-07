@@ -92,6 +92,7 @@ interface Crawl {
 
 interface FilmUpsert {
   key: string
+  boxd?: string | null
   title: string
   year: number | null
   tmdb?: number | null
@@ -444,19 +445,20 @@ async function pauseHtml(db: D1Database, now: number): Promise<void> {
 // ------------------------------------------------------------------ écriture
 
 function filmStatement(db: D1Database, films: FilmUpsert[]): D1PreparedStatement {
-  const rows = films.map((f) => ({ key: f.key, title: f.title, year: f.year, norm: normTitle(f.title, f.year), tmdb: f.tmdb ?? null }))
+  const rows = films.map((f) => ({ key: f.key, title: f.title, year: f.year, norm: normTitle(f.title, f.year), tmdb: f.tmdb ?? null, boxd: f.boxd ?? null }))
   // Un titre sans année (grille ancienne) ne remplace pas un titre daté.
   return db
     .prepare(
-      `INSERT INTO lb_films (key, title, year, norm, tmdb)
+      `INSERT INTO lb_films (key, title, year, norm, tmdb, boxd)
        SELECT json_extract(value, '$.key'), json_extract(value, '$.title'), json_extract(value, '$.year'),
-              json_extract(value, '$.norm'), json_extract(value, '$.tmdb')
+              json_extract(value, '$.norm'), json_extract(value, '$.tmdb'), json_extract(value, '$.boxd')
        FROM json_each(?1) WHERE true
        ON CONFLICT (key) DO UPDATE SET
          title = CASE WHEN excluded.year IS NULL AND lb_films.year IS NOT NULL THEN lb_films.title ELSE excluded.title END,
          norm = CASE WHEN excluded.year IS NULL AND lb_films.year IS NOT NULL THEN lb_films.norm ELSE excluded.norm END,
          year = COALESCE(excluded.year, lb_films.year),
-         tmdb = COALESCE(excluded.tmdb, lb_films.tmdb)`,
+         tmdb = COALESCE(excluded.tmdb, lb_films.tmdb),
+         boxd = COALESCE(excluded.boxd, lb_films.boxd)`,
     )
     .bind(JSON.stringify(rows))
 }
@@ -526,7 +528,7 @@ async function readFeedsNow(db: D1Database, members: string[], now: number): Pro
 }
 
 function gridFilms(items: GridItem[]): FilmUpsert[] {
-  return items.map((i) => ({ key: i.slug, title: i.title ?? i.slug.replace(/-/g, ' '), year: i.year }))
+  return items.map((i) => ({ key: i.slug, title: i.title ?? i.slug.replace(/-/g, ' '), year: i.year, boxd: i.lid }))
 }
 
 // ------------------------------------------------------------------ import de l'export Letterboxd
@@ -587,6 +589,16 @@ export function parseImport(body: Record<string, unknown> | null): ImportBody | 
 async function importExport(db: D1Database, username: string, body: ImportBody, now: number): Promise<{ ratings: number; watchlist: number }> {
   const all = [...body.ratings, ...(body.watchlist ?? [])]
   const norms = [...new Set(all.map((r) => normTitle(r.name, r.year)))]
+  const codes = [...new Set([...all.map((r) => boxdCode(r.uri)), ...(body.favorites ?? []).map(boxdCode)].filter((c): c is string => c !== null))]
+  // Le code court connu (lu dans une grille) est le rapprochement le plus sûr.
+  const byCode = new Map<string, string>()
+  for (let i = 0; i < codes.length; i += 2000) {
+    const rows = await db
+      .prepare('SELECT key, boxd FROM lb_films WHERE boxd IN (SELECT value FROM json_each(?1))')
+      .bind(JSON.stringify(codes.slice(i, i + 2000)))
+      .all<{ key: string; boxd: string }>()
+    for (const r of rows.results) byCode.set(r.boxd, r.key)
+  }
   const known = new Map<string, string>()
   // Par paquets : la liste peut être longue.
   for (let i = 0; i < norms.length; i += 2000) {
@@ -601,10 +613,10 @@ async function importExport(db: D1Database, username: string, body: ImportBody, 
   const keyOf = (row: ImportRow): string | null => {
     const norm = normTitle(row.name, row.year)
     const code = boxdCode(row.uri)
-    let key = known.get(norm) ?? null
+    let key = (code ? byCode.get(code) : undefined) ?? known.get(norm) ?? null
     if (!key && code) {
       key = `boxd:${code}`
-      newFilms.set(key, { key, title: row.name, year: row.year })
+      newFilms.set(key, { key, title: row.name, year: row.year, boxd: code })
     }
     if (key && code) byUri.set(code, key)
     return key
@@ -617,8 +629,8 @@ async function importExport(db: D1Database, username: string, body: ImportBody, 
   const favorites = body.favorites?.flatMap((uri) => {
     const code = boxdCode(uri)
     if (!code) return []
-    const key = byUri.get(code) ?? `boxd:${code}`
-    if (!byUri.has(code)) newFilms.set(key, { key, title: '', year: null })
+    const key = byUri.get(code) ?? byCode.get(code) ?? `boxd:${code}`
+    if (key.startsWith('boxd:')) newFilms.set(key, { key, title: '', year: null, boxd: code })
     return [key]
   })
 
@@ -629,8 +641,9 @@ async function importExport(db: D1Database, username: string, body: ImportBody, 
     statements.push(
       db
         .prepare(
-          `INSERT OR IGNORE INTO lb_films (key, title, year, norm)
-           SELECT json_extract(value, '$.key'), json_extract(value, '$.title'), json_extract(value, '$.year'), json_extract(value, '$.norm')
+          `INSERT OR IGNORE INTO lb_films (key, title, year, norm, boxd)
+           SELECT json_extract(value, '$.key'), json_extract(value, '$.title'), json_extract(value, '$.year'),
+                  json_extract(value, '$.norm'), json_extract(value, '$.boxd')
            FROM json_each(?1)`,
         )
         .bind(JSON.stringify(films.slice(i, i + 2000).map((f) => ({ ...f, norm: normTitle(f.title, f.year) })))),
@@ -756,7 +769,7 @@ async function advanceMember(db: D1Database, member: MemberRow, budget: Budget, 
       continue
     }
 
-    const grid = parseGrid(html)
+    const grid = parseGrid(html, crawl.page)
     const extra: D1PreparedStatement[] = []
     if (grid.items.length > 0) {
       extra.push(filmStatement(db, gridFilms(grid.items)))
@@ -812,9 +825,16 @@ async function resolveShortLinks(db: D1Database, budget: Budget, now: number): P
     .bind(now - DAY_MS, budget.short)
     .all<{ key: string }>()
   for (const { key } of pending.results) {
+    const code = key.slice('boxd:'.length)
+    // Une grille lue depuis a pu donner ce code : fusion sans requête.
+    const seen = await db.prepare("SELECT key FROM lb_films WHERE boxd = ?1 AND key NOT LIKE 'boxd:%'").bind(code).first<{ key: string }>()
+    if (seen) {
+      await mergeFilm(db, key, seen.key)
+      continue
+    }
     if (budget.short <= 0) return
     budget.short--
-    const slug = await resolveShortLink(key.slice('boxd:'.length))
+    const slug = await resolveShortLink(code)
     if (slug === 'error' || slug === null) {
       // Réessayer demain (avg_at sert ici de date de tentative).
       await db.prepare('UPDATE lb_films SET avg_at = ?2 WHERE key = ?1').bind(key, now).run()
@@ -844,6 +864,7 @@ async function mergeFilm(db: D1Database, from: string, to: string): Promise<void
     db.prepare('UPDATE OR IGNORE lb_watchlist SET film = ?2 WHERE film = ?1').bind(from, to),
     db.prepare('DELETE FROM lb_watchlist WHERE film = ?1').bind(from),
     db.prepare('UPDATE lb_members SET favorites = replace(favorites, ?1, ?2) WHERE favorites LIKE ?3').bind(JSON.stringify(from), JSON.stringify(to), `%${from}%`),
+    db.prepare('UPDATE lb_films SET boxd = COALESCE(boxd, (SELECT boxd FROM lb_films WHERE key = ?1)) WHERE key = ?2').bind(from, to),
     db.prepare('DELETE FROM lb_films WHERE key = ?1').bind(from),
   ])
 }

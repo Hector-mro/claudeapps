@@ -47,12 +47,15 @@ CREATE TABLE lb_films (
   year INTEGER,
   -- Titre et année normalisés : rapprocher les films de l'export de ceux du flux.
   norm TEXT NOT NULL,
+  -- Code du lien court boxd.it (l'« lid » des grilles, l'identifiant de l'export).
+  boxd TEXT,
   tmdb INTEGER,
   -- Moyenne Letterboxd (sur 5) ; avg_at : dernière tentative de lecture.
   avg REAL,
   avg_at INTEGER
 );
 CREATE INDEX lb_films_norm ON lb_films (norm);
+CREATE INDEX lb_films_boxd ON lb_films (boxd);
 
 CREATE TABLE lb_ratings (
   username TEXT NOT NULL,
