@@ -74,6 +74,12 @@
 
   /* Appelée après tout changement des cartes : pastille de l'onglet, chiffre
      sur l'icône de l'application installée, et calendrier du rappel. */
+  /* Les cartes en apprentissage redeviennent prêtes au fil des minutes :
+     l'écran des listes se met à jour seul (sans renvoyer le calendrier). */
+  setInterval(function () {
+    if (current === 'decks' && document.visibilityState === 'visible') renderDecks(true);
+  }, 30 * 1000);
+
   function updateBadge() {
     var n = Store.stats('en').due + Store.stats('es').due;
     var b = $('#tab-badge');
@@ -368,13 +374,14 @@
 
   /* ================================================================ listes */
 
-  function renderDecks() {
-    renderReminder($('#reminder-msg').textContent);
+  function renderDecks(quiet) {
+    if (!quiet) renderReminder($('#reminder-msg').textContent);
     $('#deck-list').replaceChildren.apply($('#deck-list'), ['en', 'es'].map(function (l) {
       var s = Store.stats(l);
       var todo = s.due + s.fresh;
+      var soon = s.soon ? s.soon + ' dans ' + Store.span(Math.max(60000, s.soonAt - Date.now())) : null;
       var counts = s.total
-        ? [s.due ? s.due + ' à revoir' : null, s.fresh ? s.fresh + (s.fresh > 1 ? ' nouvelles' : ' nouvelle') : null].filter(Boolean).join(' · ') || 'Rien à réviser aujourd\'hui'
+        ? [s.due ? s.due + ' à revoir' : null, s.fresh ? s.fresh + (s.fresh > 1 ? ' nouvelles' : ' nouvelle') : null, soon].filter(Boolean).join(' · ') || 'Rien à réviser aujourd\'hui'
         : 'Aucun mot pour l\'instant';
       return h('li.deck',
         h('div.deck-main',
@@ -383,7 +390,11 @@
           s.total ? h('button.link', { type: 'button', onclick: function () { openWords(l); } }, s.total + (s.total > 1 ? ' mots' : ' mot')) : null),
         h('button.btn' + (todo ? '.primary' : ''), { type: 'button', disabled: !todo, onclick: function () { startReview(l); } }, 'Réviser'));
     }));
-    updateBadge();
+    if (quiet) {
+      var n = Store.stats('en').due + Store.stats('es').due;
+      $('#tab-badge').hidden = !n;
+      $('#tab-badge').textContent = n > 99 ? '99+' : n;
+    } else updateBadge();
   }
 
   /* ================================================================ rappel */
@@ -492,14 +503,16 @@
 
   var session = null;
 
-  /* Une séance : chaque carte y passe au plus deux fois. Une carte ratée
-     revient en fin de file, après toutes les cartes pas encore vues ; à ce second
-     passage, quelle que soit la réponse, elle sort de la séance (ratée, elle
-     est reprise le lendemain). La séance s'arrête quand la file est vide. */
-  var MAX_PASSES = 2;
-
+  /* Une séance : chaque carte passe au plus deux fois par jour (compté sur la
+     carte, toutes séances confondues, voir store.js). Une carte ratée
+     revient en fin de file, après toutes les cartes pas encore vues, et jamais
+     avant le délai annoncé sous le bouton (« 10 min ») ; à ce second passage,
+     quelle que soit la réponse, elle sort de la séance (ratée, elle est
+     reprise le lendemain). La séance s'arrête quand plus aucune carte de la
+     file n'est prête : celles qui attendent leur délai restent à réviser plus
+     tard, dans une autre séance. */
   function startReview(l) {
-    session = { lang: l, queue: Store.queue(l), passes: {}, seen: 0, tomorrow: 0, revealed: false };
+    session = { lang: l, queue: Store.queue(l), seen: {}, tomorrow: 0, revealed: false };
     $('#review-title').textContent = LANG_NAME[l];
     show('review');
     nextCard();
@@ -513,19 +526,32 @@
 
   $('#review-close').addEventListener('click', closeReview);
 
-  function isLastPass(id) { return (session.passes[id] || 0) + 1 >= MAX_PASSES; }
+  /* La première carte de la file qui est prête (première vue, ou délai écoulé). */
+  function readyIndex(s) {
+    var now = Date.now();
+    s.queue = s.queue.filter(function (id) { return Store.get(id); });
+    for (var i = 0; i < s.queue.length; i++) {
+      if (Store.isReady(Store.get(s.queue[i]), now)) return i;
+    }
+    return -1;
+  }
+
+  function dropFromQueue(s, id) {
+    var i = s.queue.indexOf(id);
+    if (i !== -1) s.queue.splice(i, 1);
+  }
 
   function nextCard() {
     var s = session;
+    var i = readyIndex(s);
     $('#review-left').textContent = s.queue.length || '';
-    if (!s.queue.length) return finish();
-    var c = Store.get(s.queue[0]);
-    if (!c) { s.queue.shift(); return nextCard(); }
+    if (i === -1) return finish();
+    var c = Store.get(s.queue[i]);
     s.card = c;
     s.revealed = false;
     $('#review-card').replaceChildren(h('div.flash', { lang: c.lang, onclick: reveal },
       h('p.flash-word', c.word),
-      c.state === 'new' ? h('p.flash-state', 'nouveau') : s.passes[c.id] ? h('p.flash-state', 'deuxième passage') : null));
+      c.state === 'new' ? h('p.flash-state', 'nouveau') : Store.passesToday(c) ? h('p.flash-state', 'deuxième passage') : null));
     $('#review-actions').replaceChildren(h('button.btn.primary.wide', { type: 'button', onclick: reveal }, 'Afficher la réponse'));
   }
 
@@ -543,7 +569,7 @@
       h('p.card-links',
         h('button.link', { type: 'button', onclick: function () {
           openEditor($('#review-card'), c, function (what) {
-            if (what === 'removed') { s.queue.shift(); nextCard(); return; }
+            if (what === 'removed') { dropFromQueue(s, c.id); nextCard(); return; }
             s.revealed = false; reveal();
           });
         } }, 'Modifier'),
@@ -551,8 +577,7 @@
     $('#review-card').replaceChildren(face);
 
     var now = Date.now();
-    var last = isLastPass(c.id);
-    var p = Store.preview(c, now, last);
+    var p = Store.preview(c, now, Store.isLastPass(c, now));
     var tomorrow = Store.nextDayStart(now);
     var labels = [['again', 'À revoir'], ['hard', 'Difficile'], ['good', 'Bien'], ['easy', 'Facile']];
     $('#review-actions').replaceChildren(h('div.grades', labels.map(function (g, i) {
@@ -567,11 +592,10 @@
     var s = session;
     if (!s || !s.revealed) return;
     var id = s.card.id;
-    var last = isLastPass(id);
-    if (!s.passes[id]) s.seen++;
-    s.passes[id] = (s.passes[id] || 0) + 1;
+    var last = Store.isLastPass(s.card);
+    s.seen[id] = true;
     var c = Store.answer(id, g, Date.now(), last);
-    s.queue.shift();
+    dropFromQueue(s, id);
     if (c.state !== 'review') {
       if (last) s.tomorrow++;
       // Pas encore sue : second essai en fin de file, une fois toutes les
@@ -585,8 +609,13 @@
   function finish() {
     var s = session;
     var later = Store.stats(s.lang, Store.nextDayStart(Date.now()) + 3600 * 1000);
-    var lines = [s.seen + (s.seen > 1 ? ' cartes revues.' : ' carte revue.')];
+    var seen = Object.keys(s.seen).length;
+    var lines = [seen + (seen > 1 ? ' cartes revues.' : ' carte revue.')];
     if (s.tomorrow) lines.push(s.tomorrow + (s.tomorrow > 1 ? ' ratées deux fois, reprises demain.' : ' ratée deux fois, reprise demain.'));
+    if (s.queue.length) {
+      var at = Math.min.apply(null, s.queue.map(function (id) { return Store.get(id).due; }));
+      lines.push((s.queue.length > 1 ? s.queue.length + ' cartes reviennent' : '1 carte revient') + ' dans ' + Store.span(Math.max(0, at - Date.now())) + ' : relancez une séance à ce moment-là.');
+    }
     if (later.due) lines.push('Demain : ' + later.due + ' à revoir' + (later.fresh ? ', et ' + later.fresh + (later.fresh > 1 ? ' nouvelles.' : ' nouvelle.') : '.'));
     $('#review-left').textContent = '';
     $('#review-card').replaceChildren(h('div.finished',

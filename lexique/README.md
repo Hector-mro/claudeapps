@@ -52,7 +52,9 @@ Façon SM-2 (Anki), avec un **niveau** par carte :
   deux et remet son niveau à zéro.
 
 Dans une séance, une carte passe **deux fois au plus**. Ratée, elle revient
-en fin de séance, une fois toutes les autres cartes vues ; à ce second passage, si elle est encore ratée,
+en fin de séance, une fois toutes les autres cartes vues, et jamais avant le
+délai affiché sous le bouton (« 10 min ») ; si plus aucune carte n'est prête,
+la séance s'arrête et dit quand la suivante le sera. À ce second passage, si elle est encore ratée,
 elle est reprise le lendemain. La séance s'arrête quand plus aucune carte
 n'est à revoir avant le lendemain : on ne peut pas tourner en boucle.
 Les journées changent à 4 h du matin. 20 nouvelles cartes par jour et par

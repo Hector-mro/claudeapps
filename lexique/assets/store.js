@@ -12,8 +12,9 @@
  *  - un oubli renvoie la carte en réapprentissage (10 min), divise son
  *    intervalle par deux et remet son niveau à zéro.
  *
- * Dans une séance, une carte passe au plus deux fois. À son second passage,
- * rien ne la ramène avant le lendemain : ratée, elle est reprise demain.
+ * Une carte passe au plus deux fois par jour, toutes séances confondues. À son
+ * second passage, rien ne la ramène avant le lendemain : ratée, elle est
+ * reprise demain.
  */
 (function (global) {
   'use strict';
@@ -147,16 +148,24 @@
     return c.due <= now;
   }
 
-  /* Compteurs d'une liste : à revoir maintenant, nouvelles disponibles, total. */
+  /* Compteurs d'une liste : à revoir maintenant, nouvelles disponibles, total,
+     et cartes en apprentissage qui reviennent plus tard aujourd'hui (soon, à
+     partir de soonAt). */
   function stats(lang, now) {
     now = now || Date.now();
     var cards = cardsOf(lang);
-    var due = 0, fresh = 0;
+    var due = 0, fresh = 0, soon = 0, soonAt = 0;
+    var tomorrow = nextDayStart(now);
     cards.forEach(function (c) {
       if (c.state === 'new') fresh++;
       else if (isDue(c, now)) due++;
+      else if (c.state !== 'review' && c.due < tomorrow) {
+        // En (ré)apprentissage, de retour dans quelques minutes.
+        soon++;
+        if (!soonAt || c.due < soonAt) soonAt = c.due;
+      }
     });
-    return { due: due, fresh: Math.min(fresh, newLeftToday(lang, now)), freshTotal: fresh, total: cards.length };
+    return { due: due, fresh: Math.min(fresh, newLeftToday(lang, now)), freshTotal: fresh, total: cards.length, soon: soon, soonAt: soonAt };
   }
 
   /* File d'une séance : cartes échues d'abord (les plus en retard en tête),
@@ -246,12 +255,26 @@
     return graduate(Math.max(good + 1, Math.round(ivl * ease * levelBonus(level) * 1.3)), Math.min(3, ease + 0.15), level + 1, now, exact);
   }
 
+  /* Passages d'une carte aujourd'hui (journée de 4 h à 4 h), toutes séances
+     confondues : au deuxième, rien ne la ramène avant le lendemain. */
+  var MAX_PASSES_PER_DAY = 2;
+
+  function passesToday(c, now) {
+    return c.passDay === dayKeyOf(now || Date.now()) ? c.passes || 0 : 0;
+  }
+
+  function isLastPass(c, now) { return passesToday(c, now) + 1 >= MAX_PASSES_PER_DAY; }
+
+  /* last : imposé par l'appelant ; sinon déduit des passages du jour. */
   function answer(id, g, now, last) {
     now = now || Date.now();
     var c = get(id);
     if (!c) return null;
+    if (typeof last !== 'boolean') last = isLastPass(c, now);
     if (c.state === 'new') countNewSeen(c.lang, now);
     var wasReview = c.state === 'review';
+    c.passes = passesToday(c, now) + 1;
+    c.passDay = dayKeyOf(now);
     var n = next(c, g, now, false, last);
     c.state = n.state; c.step = n.step; c.ivl = n.ivl; c.ease = n.ease; c.due = n.due; c.level = n.level;
     c.reps++;
@@ -314,7 +337,7 @@
     get lang() { return data.lang; },
     setLang: setLang,
     find: find, get: get, add: add, update: update, remove: remove, cardsOf: cardsOf,
-    stats: stats, queue: queue, preview: preview, answer: answer, span: span, levelOf: levelOf, nextDayStart: nextDayStart,
+    stats: stats, queue: queue, isReady: function (c, now) { return c.state === 'new' || isDue(c, now || Date.now()); }, preview: preview, answer: answer, span: span, levelOf: levelOf, nextDayStart: nextDayStart, passesToday: passesToday, isLastPass: isLastPass,
     recent: function () { return data.recent; }, remember: remember, forget: forget,
     exportJson: exportJson, importJson: importJson,
     NEW_PER_DAY: NEW_PER_DAY
