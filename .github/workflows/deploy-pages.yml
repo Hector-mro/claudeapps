@@ -34,7 +34,10 @@ jobs:
         working-directory: todo-app
         run: npm run build
 
-      # Static apps (undercover/, chess-coords/, lexique/) are copied through as-is —
+      - name: Test letterboxd statistics
+        run: node --test letterboxd/tests/stats.test.mjs
+
+      # Static apps (undercover/, chess-coords/, lexique/, letterboxd/) are copied through as-is —
       # they have no build step. maison/ is excluded: it deploys separately
       # to Cloudflare, per README.md.
       - name: Assemble site
@@ -44,6 +47,8 @@ jobs:
           cp -r undercover _site/undercover
           cp -r chess-coords _site/chess-coords
           cp -r lexique _site/lexique
+          cp -r letterboxd _site/letterboxd
+          rm -rf _site/letterboxd/tests
           mkdir -p _site/todo-app
           cp -r todo-app/dist/. _site/todo-app/
 
