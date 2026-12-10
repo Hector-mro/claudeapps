@@ -1,4 +1,4 @@
-/* Ciné-club — service worker.
+/* unboxd — service worker.
  *
  * Réseau d'abord pour le code de l'application (page, styles, scripts,
  * manifeste) : dès qu'il y a du réseau, la dernière version publiée
@@ -6,7 +6,7 @@
  * cache sert de repli hors ligne. Les icônes, elles, ne changent pratiquement
  * jamais : cache d'abord, mise à jour en arrière-plan.
  */
-var CACHE = 'cineclub-v2';
+var CACHE = 'cineclub-v3';
 var ASSETS = [
   './',
   './index.html',

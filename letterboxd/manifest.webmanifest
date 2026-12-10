@@ -1,6 +1,6 @@
 {
-  "name": "Ciné-club — statistiques Letterboxd entre amis",
-  "short_name": "Ciné-club",
+  "name": "unboxd — statistiques Letterboxd entre amis",
+  "short_name": "unboxd",
   "description": "Vos notes Letterboxd comparées entre amis : qui est sévère, qui a les mêmes goûts, quoi voir ensemble.",
   "lang": "fr",
   "start_url": "./index.html",

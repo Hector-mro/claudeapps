@@ -1,4 +1,4 @@
-/* Ciné-club — lecture de l'export Letterboxd.
+/* unboxd — lecture de l'export Letterboxd.
  *
  * Letterboxd → Settings → Data → « Export your data » donne une archive ZIP :
  * ratings.csv (Date, Name, Year, Letterboxd URI, Rating), watchlist.csv

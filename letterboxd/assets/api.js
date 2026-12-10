@@ -1,4 +1,4 @@
-/* Ciné-club — le serveur (todo-app/worker/letterboxd.ts) et la mémoire de l'appareil. */
+/* unboxd — le serveur (todo-app/worker/letterboxd.ts) et la mémoire de l'appareil. */
 
 // Même Worker que Tâches et Lexique. `localStorage['cineclub.api']` le remplace en développement.
 export const API = (() => {

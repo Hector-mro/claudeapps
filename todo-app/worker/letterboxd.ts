@@ -1,4 +1,4 @@
-// Ciné-club (../letterboxd/), une autre application du même site :
+// unboxd (../letterboxd/), une autre application du même site :
 // statistiques Letterboxd entre amis. Ce module garde les groupes et les
 // données Letterboxd de leurs membres, et les rafraîchit chaque semaine.
 //
@@ -464,7 +464,11 @@ function filmStatement(db: D1Database, films: FilmUpsert[]): D1PreparedStatement
          norm = CASE WHEN excluded.year IS NULL AND lb_films.year IS NOT NULL THEN lb_films.norm ELSE excluded.norm END,
          year = COALESCE(excluded.year, lb_films.year),
          tmdb = COALESCE(excluded.tmdb, lb_films.tmdb),
-         boxd = COALESCE(excluded.boxd, lb_films.boxd)`,
+         boxd = COALESCE(excluded.boxd, lb_films.boxd)
+       WHERE (excluded.year IS NOT NULL AND (lb_films.title IS NOT excluded.title OR lb_films.year IS NOT excluded.year))
+          OR (lb_films.year IS NULL AND lb_films.title IS NOT excluded.title)
+          OR (excluded.tmdb IS NOT NULL AND lb_films.tmdb IS NOT excluded.tmdb)
+          OR (excluded.boxd IS NOT NULL AND lb_films.boxd IS NOT excluded.boxd)`,
     )
     .bind(JSON.stringify(rows))
 }
@@ -763,19 +767,47 @@ async function storeCollect(db: D1Database, body: CollectBody, now: number): Pro
     }
     const rated = m.films.filter((f) => f.rating !== null).map((f) => ({ film: f.slug, rating: f.rating as number, at: now }))
     ratings += rated.length
-    for (let i = 0; i < rated.length; i += 3000) statements.push(ratingStatement(db, u, rated.slice(i, i + 3000), 'profile'))
+    // Une note inchangée n'est pas réécrite : une collecte refaite chaque semaine
+    // n'écrit que ce qui a bougé (D1 gratuit : 100 000 lignes écrites par jour).
+    for (let i = 0; i < rated.length; i += 3000) {
+      statements.push(
+        db
+          .prepare(
+            `INSERT INTO lb_ratings (username, film, rating, source, updated_at)
+             SELECT ?1, json_extract(value, '$.film'), json_extract(value, '$.rating'), 'profile', ?2
+             FROM json_each(?3) WHERE true
+             ON CONFLICT (username, film) DO UPDATE SET
+               rating = excluded.rating, source = excluded.source, updated_at = excluded.updated_at
+             WHERE excluded.updated_at >= lb_ratings.updated_at AND lb_ratings.rating IS NOT excluded.rating`,
+          )
+          .bind(u, now, JSON.stringify(rated.slice(i, i + 3000))),
+      )
+    }
     if (m.complete) {
-      // Même prudence que la lecture par le Worker : effacer ce qui n'a pas été revu
-      // seulement si la collecte a trouvé au moins la moitié des notes connues.
+      // Même prudence que la lecture par le Worker : effacer les notes que la
+      // collecte n'a pas vues seulement si elle en a trouvé au moins la moitié.
       const before = await db.prepare('SELECT COUNT(*) AS n FROM lb_ratings WHERE username = ?1').bind(u).first<{ n: number }>()
       if (rated.length > 0 && rated.length >= (before?.n ?? 0) / 2) {
-        statements.push(db.prepare("DELETE FROM lb_ratings WHERE username = ?1 AND updated_at < ?2 AND source != 'rss'").bind(u, now))
+        statements.push(
+          db
+            .prepare("DELETE FROM lb_ratings WHERE username = ?1 AND source != 'rss' AND film NOT IN (SELECT value FROM json_each(?2))")
+            .bind(u, JSON.stringify(rated.map((r) => r.film))),
+        )
       }
       statements.push(db.prepare("UPDATE lb_members SET profile = 'ok', profile_at = ?2 WHERE username = ?1").bind(u, now))
     }
     if (m.watchlist) {
-      statements.push(db.prepare('DELETE FROM lb_watchlist WHERE username = ?1').bind(u))
-      if (m.watchlist.length > 0) statements.push(watchlistStatement(db, u, m.watchlist.map((f) => f.slug), 'profile', now))
+      const wanted = JSON.stringify(m.watchlist.map((f) => f.slug))
+      statements.push(db.prepare('DELETE FROM lb_watchlist WHERE username = ?1 AND film NOT IN (SELECT value FROM json_each(?2))').bind(u, wanted))
+      statements.push(
+        db
+          .prepare(
+            `INSERT INTO lb_watchlist (username, film, source, updated_at)
+             SELECT ?1, value, 'profile', ?2 FROM json_each(?3) WHERE true
+             ON CONFLICT (username, film) DO NOTHING`,
+          )
+          .bind(u, now, wanted),
+      )
     }
     if (m.favorites && m.favorites.length > 0) {
       statements.push(db.prepare('UPDATE lb_members SET favorites = ?2 WHERE username = ?1').bind(u, JSON.stringify(m.favorites)))
@@ -824,11 +856,7 @@ export async function runLetterboxd(env: LetterboxdEnv, now: number): Promise<vo
   const db = env.DB
   const budget: Budget = { ...BUDGET }
   try {
-    await db.batch([
-      db.prepare('DELETE FROM lb_ratings WHERE username NOT IN (SELECT username FROM lb_group_members)'),
-      db.prepare('DELETE FROM lb_watchlist WHERE username NOT IN (SELECT username FROM lb_group_members)'),
-      db.prepare('DELETE FROM lb_members WHERE username NOT IN (SELECT username FROM lb_group_members)'),
-    ])
+    await dailyCleanup(db, now)
     let paused = await htmlPaused(db, now)
     const due = await db
       .prepare('SELECT * FROM lb_members WHERE next_sync_at <= ?1 ORDER BY next_sync_at LIMIT 6')
@@ -957,13 +985,31 @@ async function advanceMember(db: D1Database, member: MemberRow, budget: Budget, 
   return 'ok'
 }
 
+/**
+ * Le ménage parcourt des tables entières : une fois par jour seulement, pas à
+ * chaque passage (D1 gratuit compte chaque ligne lue).
+ */
+async function dailyCleanup(db: D1Database, now: number): Promise<void> {
+  const last = await db.prepare("SELECT value FROM lb_meta WHERE key = 'cleanup_at'").first<{ value: string }>()
+  if (last && now - Number(last.value) < DAY_MS) return
+  await db.batch([
+    db.prepare("INSERT INTO lb_meta (key, value) VALUES ('cleanup_at', ?1) ON CONFLICT (key) DO UPDATE SET value = excluded.value").bind(String(now)),
+    db.prepare('DELETE FROM lb_ratings WHERE username NOT IN (SELECT username FROM lb_group_members)'),
+    db.prepare('DELETE FROM lb_watchlist WHERE username NOT IN (SELECT username FROM lb_group_members)'),
+    db.prepare('DELETE FROM lb_members WHERE username NOT IN (SELECT username FROM lb_group_members)'),
+    db.prepare(
+      `DELETE FROM lb_films WHERE NOT EXISTS (SELECT 1 FROM lb_ratings r WHERE r.film = lb_films.key)
+         AND NOT EXISTS (SELECT 1 FROM lb_watchlist w WHERE w.film = lb_films.key)
+         AND NOT EXISTS (SELECT 1 FROM lb_members m, json_each(m.favorites) j WHERE j.value = lb_films.key)`,
+    ),
+  ])
+}
+
 /** Les films de l'export (`boxd:<code>`) retrouvent leur slug, et fusionnent avec le film déjà connu. */
 async function resolveShortLinks(db: D1Database, budget: Budget, now: number): Promise<void> {
   const pending = await db
     .prepare(
-      `SELECT key FROM lb_films WHERE key LIKE 'boxd:%' AND (avg_at IS NULL OR avg_at < ?1)
-       AND (key IN (SELECT film FROM lb_ratings) OR key IN (SELECT film FROM lb_watchlist)
-            OR EXISTS (SELECT 1 FROM lb_members m, json_each(m.favorites) j WHERE j.value = lb_films.key))
+      `SELECT key FROM lb_films WHERE key >= 'boxd:' AND key < 'boxd;' AND (avg_at IS NULL OR avg_at < ?1)
        LIMIT ?2`,
     )
     .bind(now - DAY_MS, budget.short)
@@ -1015,16 +1061,22 @@ async function mergeFilm(db: D1Database, from: string, to: string): Promise<void
 
 /** La moyenne Letterboxd des films vus ou voulus par un membre, d'abord ceux qui n'en ont pas. */
 async function refreshAverages(db: D1Database, budget: Budget, now: number): Promise<'ok' | 'blocked'> {
-  const films = await db
-    .prepare(
-      `SELECT key FROM lb_films WHERE key NOT LIKE 'boxd:%' AND (avg_at IS NULL OR avg_at < ?1)
-       AND (key IN (SELECT film FROM lb_ratings) OR key IN (SELECT film FROM lb_watchlist)
-            OR EXISTS (SELECT 1 FROM lb_members m, json_each(m.favorites) j WHERE j.value = lb_films.key))
-       ORDER BY avg_at IS NOT NULL, avg_at LIMIT ?2`,
-    )
-    .bind(now - AVG_MAX_AGE_MS, budget.html)
+  // D'abord les films sans moyenne, puis les plus anciennes : deux lectures par
+  // l'index de avg_at, qui ne lisent que les lignes retenues. Les films que plus
+  // personne ne regarde sont effacés par le ménage du jour.
+  const missing = await db
+    .prepare("SELECT key FROM lb_films WHERE avg_at IS NULL AND key NOT LIKE 'boxd:%' LIMIT ?1")
+    .bind(budget.html)
     .all<{ key: string }>()
-  for (const { key } of films.results) {
+  const keys = missing.results.map((r) => r.key)
+  if (keys.length < budget.html) {
+    const stale = await db
+      .prepare("SELECT key FROM lb_films WHERE avg_at < ?1 AND key NOT LIKE 'boxd:%' ORDER BY avg_at LIMIT ?2")
+      .bind(now - AVG_MAX_AGE_MS, budget.html - keys.length)
+      .all<{ key: string }>()
+    keys.push(...stale.results.map((r) => r.key))
+  }
+  for (const key of keys) {
     if (budget.html <= 0) break
     budget.html--
     const page = await fetchHtml(`${SITE}/film/${key}/`)
