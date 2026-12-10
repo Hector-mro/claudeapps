@@ -45,6 +45,12 @@ qui garde les groupes et relit chaque membre une fois par semaine :
   Letterboxd les laisse lire. Elles peuvent être protégées par un défi
   anti-robot : le serveur s'arrête alors un jour, sans chercher à le
   contourner ;
+- le **favori « Collecter »**, lancé depuis letterboxd.com sur un ordinateur
+  (écran Membres : glisser le bouton dans la barre de favoris). Il lit les
+  mêmes pages dans le navigateur de la personne, au rythme d'une lecture
+  (300 ms entre deux pages, 4 pages de films à la fois au plus), s'arrête au
+  premier refus et envoie ce qu'il a lu au serveur ; si le navigateur bloque
+  l'envoi, il télécharge un fichier .json à importer dans l'écran Membres ;
 - son **export Letterboxd**, importé depuis l'écran Membres quand les pages
   restent fermées : sur letterboxd.com, *Settings → Data → Export your data*,
   puis « Importer » sur sa ligne (l'archive .zip entière, ou `ratings.csv` et
@@ -61,7 +67,9 @@ La feuille indique pour qui seul le flux est lu.
 - `assets/app.js` : écrans et rendu ; `assets/api.js` : appels au serveur et
   mémoire du téléphone (`cineclub.groups`, `cineclub.group.<id>`) ;
   `assets/stats.js` : les calculs, purs ; `assets/export.js` : lecture de
-  l'export (ZIP et CSV, sans bibliothèque).
+  l'export (ZIP et CSV, sans bibliothèque) ; `assets/collect.js` : le favori
+  « Collecter », jamais chargé par l'application, qui en fait un lien
+  `javascript:` par groupe.
 - `assets/fonts/` : Source Serif 4 (licence OFL), pour les titres.
 - `tests/stats.test.mjs` : `node --test letterboxd/tests/stats.test.mjs`
   (lancé aussi avant chaque publication ; non publié).

@@ -92,6 +92,7 @@ interface Crawl {
 
 interface FilmUpsert {
   key: string
+  boxd?: string | null
   title: string
   year: number | null
   tmdb?: number | null
@@ -172,7 +173,7 @@ async function route(request: Request, env: LetterboxdEnv, ctx: ExecutionContext
     return json({ id })
   }
 
-  const m = pathname.match(/^\/api\/lb\/groups\/([a-z0-9]{12})(?:\/(update|delete|refresh|import))?$/)
+  const m = pathname.match(/^\/api\/lb\/groups\/([a-z0-9]{12})(?:\/(update|delete|refresh|import|collect))?$/)
   if (!m || !GROUP_ID_RE.test(m[1])) return json({ error: 'not_found' }, 404)
   const id = m[1]
   const action = m[2] ?? null
@@ -242,6 +243,12 @@ async function route(request: Request, env: LetterboxdEnv, ctx: ExecutionContext
     if (!parsed) return json({ error: 'bad_request' }, 400)
     const counts = await importExport(db, username, parsed, now)
     return json({ ok: true, ...counts })
+  }
+
+  if (action === 'collect') {
+    const parsed = parseCollect(await readBody(request), current)
+    if (!parsed) return json({ error: 'bad_request' }, 400)
+    return json({ ok: true, ...(await storeCollect(db, parsed, now)) })
   }
 
   return json({ error: 'not_found' }, 404)
@@ -444,19 +451,20 @@ async function pauseHtml(db: D1Database, now: number): Promise<void> {
 // ------------------------------------------------------------------ écriture
 
 function filmStatement(db: D1Database, films: FilmUpsert[]): D1PreparedStatement {
-  const rows = films.map((f) => ({ key: f.key, title: f.title, year: f.year, norm: normTitle(f.title, f.year), tmdb: f.tmdb ?? null }))
+  const rows = films.map((f) => ({ key: f.key, title: f.title, year: f.year, norm: normTitle(f.title, f.year), tmdb: f.tmdb ?? null, boxd: f.boxd ?? null }))
   // Un titre sans année (grille ancienne) ne remplace pas un titre daté.
   return db
     .prepare(
-      `INSERT INTO lb_films (key, title, year, norm, tmdb)
+      `INSERT INTO lb_films (key, title, year, norm, tmdb, boxd)
        SELECT json_extract(value, '$.key'), json_extract(value, '$.title'), json_extract(value, '$.year'),
-              json_extract(value, '$.norm'), json_extract(value, '$.tmdb')
+              json_extract(value, '$.norm'), json_extract(value, '$.tmdb'), json_extract(value, '$.boxd')
        FROM json_each(?1) WHERE true
        ON CONFLICT (key) DO UPDATE SET
          title = CASE WHEN excluded.year IS NULL AND lb_films.year IS NOT NULL THEN lb_films.title ELSE excluded.title END,
          norm = CASE WHEN excluded.year IS NULL AND lb_films.year IS NOT NULL THEN lb_films.norm ELSE excluded.norm END,
          year = COALESCE(excluded.year, lb_films.year),
-         tmdb = COALESCE(excluded.tmdb, lb_films.tmdb)`,
+         tmdb = COALESCE(excluded.tmdb, lb_films.tmdb),
+         boxd = COALESCE(excluded.boxd, lb_films.boxd)`,
     )
     .bind(JSON.stringify(rows))
 }
@@ -526,7 +534,7 @@ async function readFeedsNow(db: D1Database, members: string[], now: number): Pro
 }
 
 function gridFilms(items: GridItem[]): FilmUpsert[] {
-  return items.map((i) => ({ key: i.slug, title: i.title ?? i.slug.replace(/-/g, ' '), year: i.year }))
+  return items.map((i) => ({ key: i.slug, title: i.title ?? i.slug.replace(/-/g, ' '), year: i.year, boxd: i.lid }))
 }
 
 // ------------------------------------------------------------------ import de l'export Letterboxd
@@ -587,6 +595,16 @@ export function parseImport(body: Record<string, unknown> | null): ImportBody | 
 async function importExport(db: D1Database, username: string, body: ImportBody, now: number): Promise<{ ratings: number; watchlist: number }> {
   const all = [...body.ratings, ...(body.watchlist ?? [])]
   const norms = [...new Set(all.map((r) => normTitle(r.name, r.year)))]
+  const codes = [...new Set([...all.map((r) => boxdCode(r.uri)), ...(body.favorites ?? []).map(boxdCode)].filter((c): c is string => c !== null))]
+  // Le code court connu (lu dans une grille) est le rapprochement le plus sûr.
+  const byCode = new Map<string, string>()
+  for (let i = 0; i < codes.length; i += 2000) {
+    const rows = await db
+      .prepare('SELECT key, boxd FROM lb_films WHERE boxd IN (SELECT value FROM json_each(?1))')
+      .bind(JSON.stringify(codes.slice(i, i + 2000)))
+      .all<{ key: string; boxd: string }>()
+    for (const r of rows.results) byCode.set(r.boxd, r.key)
+  }
   const known = new Map<string, string>()
   // Par paquets : la liste peut être longue.
   for (let i = 0; i < norms.length; i += 2000) {
@@ -601,10 +619,10 @@ async function importExport(db: D1Database, username: string, body: ImportBody, 
   const keyOf = (row: ImportRow): string | null => {
     const norm = normTitle(row.name, row.year)
     const code = boxdCode(row.uri)
-    let key = known.get(norm) ?? null
+    let key = (code ? byCode.get(code) : undefined) ?? known.get(norm) ?? null
     if (!key && code) {
       key = `boxd:${code}`
-      newFilms.set(key, { key, title: row.name, year: row.year })
+      newFilms.set(key, { key, title: row.name, year: row.year, boxd: code })
     }
     if (key && code) byUri.set(code, key)
     return key
@@ -617,8 +635,8 @@ async function importExport(db: D1Database, username: string, body: ImportBody, 
   const favorites = body.favorites?.flatMap((uri) => {
     const code = boxdCode(uri)
     if (!code) return []
-    const key = byUri.get(code) ?? `boxd:${code}`
-    if (!byUri.has(code)) newFilms.set(key, { key, title: '', year: null })
+    const key = byUri.get(code) ?? byCode.get(code) ?? `boxd:${code}`
+    if (key.startsWith('boxd:')) newFilms.set(key, { key, title: '', year: null, boxd: code })
     return [key]
   })
 
@@ -629,8 +647,9 @@ async function importExport(db: D1Database, username: string, body: ImportBody, 
     statements.push(
       db
         .prepare(
-          `INSERT OR IGNORE INTO lb_films (key, title, year, norm)
-           SELECT json_extract(value, '$.key'), json_extract(value, '$.title'), json_extract(value, '$.year'), json_extract(value, '$.norm')
+          `INSERT OR IGNORE INTO lb_films (key, title, year, norm, boxd)
+           SELECT json_extract(value, '$.key'), json_extract(value, '$.title'), json_extract(value, '$.year'),
+                  json_extract(value, '$.norm'), json_extract(value, '$.boxd')
            FROM json_each(?1)`,
         )
         .bind(JSON.stringify(films.slice(i, i + 2000).map((f) => ({ ...f, norm: normTitle(f.title, f.year) })))),
@@ -648,6 +667,143 @@ async function importExport(db: D1Database, username: string, body: ImportBody, 
   )
   await db.batch(statements)
   return { ratings: ratings.length, watchlist: wanted.length }
+}
+
+// ------------------------------------------------------------------ collecte depuis le navigateur
+
+// Le bouton « Collecter » (../letterboxd/assets/collect.js) lit, dans le
+// navigateur de quelqu'un ouvert sur letterboxd.com, les pages que le Worker ne
+// peut pas lire : tous les films notés, la liste d'envies, les favoris, et la
+// moyenne des films. Il les envoie ici, directement ou par un fichier importé
+// dans l'application. Seuls les membres du groupe sont acceptés.
+
+export interface CollectFilm {
+  slug: string
+  lid: string | null
+  title: string
+  year: number | null
+  rating: number | null
+}
+
+export interface CollectMember {
+  username: string
+  /** Toutes les pages ont été lues : ce qui manque n'est plus noté. */
+  complete: boolean
+  films: CollectFilm[]
+  watchlist: CollectFilm[] | null
+  favorites: string[] | null
+}
+
+export interface CollectBody {
+  members: CollectMember[]
+  averages: { slug: string; avg: number; title: string | null; year: number | null }[]
+}
+
+const SLUG_RE = /^[a-z0-9-]{1,120}$/
+
+function collectFilms(value: unknown, withRating: boolean): CollectFilm[] | null {
+  if (!Array.isArray(value) || value.length > MAX_IMPORT_ROWS) return null
+  const out: CollectFilm[] = []
+  for (const v of value) {
+    if (typeof v !== 'object' || v === null) return null
+    const f = v as Record<string, unknown>
+    if (typeof f.slug !== 'string' || !SLUG_RE.test(f.slug)) return null
+    const title = typeof f.title === 'string' && f.title.length > 0 && f.title.length <= 300 ? f.title : f.slug.replace(/-/g, ' ')
+    const year = typeof f.year === 'number' && Number.isInteger(f.year) && f.year > 1870 && f.year < 2100 ? f.year : null
+    const lid = typeof f.lid === 'string' && /^[A-Za-z0-9]{2,12}$/.test(f.lid) ? f.lid : null
+    const rating = withRating && typeof f.rating === 'number' && f.rating >= 0.5 && f.rating <= 5 ? Math.round(f.rating * 2) / 2 : null
+    out.push({ slug: f.slug, lid, title, year, rating })
+  }
+  return out
+}
+
+/** Le corps d'une collecte, ou null s'il est mal formé ou nomme quelqu'un hors du groupe. */
+export function parseCollect(body: Record<string, unknown> | null, groupMembers: string[]): CollectBody | null {
+  if (!body || !Array.isArray(body.members) || body.members.length > MAX_MEMBERS) return null
+  const members: CollectMember[] = []
+  for (const v of body.members) {
+    if (typeof v !== 'object' || v === null) return null
+    const m = v as Record<string, unknown>
+    const username = normalizeUsername(m.username)
+    if (!username || !groupMembers.includes(username)) return null
+    const films = collectFilms(m.films ?? [], true)
+    const watchlist = m.watchlist == null ? null : collectFilms(m.watchlist, false)
+    if (!films || (m.watchlist != null && !watchlist)) return null
+    const favorites = Array.isArray(m.favorites)
+      ? m.favorites.filter((s): s is string => typeof s === 'string' && SLUG_RE.test(s)).slice(0, 4)
+      : null
+    members.push({ username, complete: m.complete === true, films, watchlist, favorites })
+  }
+  const averages: CollectBody['averages'] = []
+  if (body.averages !== undefined) {
+    if (!Array.isArray(body.averages) || body.averages.length > MAX_IMPORT_ROWS) return null
+    for (const v of body.averages) {
+      if (typeof v !== 'object' || v === null) return null
+      const a = v as Record<string, unknown>
+      if (typeof a.slug !== 'string' || !SLUG_RE.test(a.slug) || typeof a.avg !== 'number' || !(a.avg > 0 && a.avg <= 5)) continue
+      averages.push({
+        slug: a.slug,
+        avg: Math.round(a.avg * 100) / 100,
+        title: typeof a.title === 'string' && a.title.length <= 300 ? a.title : null,
+        year: typeof a.year === 'number' && Number.isInteger(a.year) ? a.year : null,
+      })
+    }
+  }
+  return { members, averages }
+}
+
+async function storeCollect(db: D1Database, body: CollectBody, now: number): Promise<{ members: number; ratings: number; averages: number }> {
+  let ratings = 0
+  for (const m of body.members) {
+    const u = m.username
+    const statements: D1PreparedStatement[] = []
+    const films = [...m.films, ...(m.watchlist ?? [])]
+    for (let i = 0; i < films.length; i += 1500) {
+      statements.push(filmStatement(db, films.slice(i, i + 1500).map((f) => ({ key: f.slug, title: f.title, year: f.year, boxd: f.lid }))))
+    }
+    const rated = m.films.filter((f) => f.rating !== null).map((f) => ({ film: f.slug, rating: f.rating as number, at: now }))
+    ratings += rated.length
+    for (let i = 0; i < rated.length; i += 3000) statements.push(ratingStatement(db, u, rated.slice(i, i + 3000), 'profile'))
+    if (m.complete) {
+      // Même prudence que la lecture par le Worker : effacer ce qui n'a pas été revu
+      // seulement si la collecte a trouvé au moins la moitié des notes connues.
+      const before = await db.prepare('SELECT COUNT(*) AS n FROM lb_ratings WHERE username = ?1').bind(u).first<{ n: number }>()
+      if (rated.length > 0 && rated.length >= (before?.n ?? 0) / 2) {
+        statements.push(db.prepare("DELETE FROM lb_ratings WHERE username = ?1 AND updated_at < ?2 AND source != 'rss'").bind(u, now))
+      }
+      statements.push(db.prepare("UPDATE lb_members SET profile = 'ok', profile_at = ?2 WHERE username = ?1").bind(u, now))
+    }
+    if (m.watchlist) {
+      statements.push(db.prepare('DELETE FROM lb_watchlist WHERE username = ?1').bind(u))
+      if (m.watchlist.length > 0) statements.push(watchlistStatement(db, u, m.watchlist.map((f) => f.slug), 'profile', now))
+    }
+    if (m.favorites && m.favorites.length > 0) {
+      statements.push(db.prepare('UPDATE lb_members SET favorites = ?2 WHERE username = ?1').bind(u, JSON.stringify(m.favorites)))
+    }
+    if (statements.length > 0) await db.batch(statements)
+  }
+  if (body.averages.length > 0) {
+    // Seulement les films déjà connus : une collecte ne crée pas de film par sa moyenne.
+    await db
+      .prepare(
+        `UPDATE lb_films SET
+           avg = (SELECT json_extract(value, '$.avg') FROM json_each(?1) WHERE json_extract(value, '$.slug') = lb_films.key),
+           title = COALESCE((SELECT json_extract(value, '$.title') FROM json_each(?1) WHERE json_extract(value, '$.slug') = lb_films.key), title),
+           year = COALESCE((SELECT json_extract(value, '$.year') FROM json_each(?1) WHERE json_extract(value, '$.slug') = lb_films.key), year),
+           avg_at = ?2
+         WHERE key IN (SELECT json_extract(value, '$.slug') FROM json_each(?1))`,
+      )
+      .bind(JSON.stringify(body.averages), now)
+      .run()
+  }
+  // Les films de l'export en attente de leur slug : une grille vient peut-être de donner leur code.
+  await db.batch([
+    db.prepare(
+      `UPDATE lb_films SET avg_at = NULL WHERE key LIKE 'boxd:%'
+       AND substr(key, 6) IN (SELECT boxd FROM lb_films WHERE boxd IS NOT NULL AND key NOT LIKE 'boxd:%')`,
+    ),
+  ])
+  return { members: body.members.length, ratings, averages: body.averages.length }
 }
 
 // ------------------------------------------------------------------ cron
@@ -737,7 +893,8 @@ async function advanceMember(db: D1Database, member: MemberRow, budget: Budget, 
       : `${SITE}/${u}/watchlist/page/${crawl.page}/`
     const page = await fetchHtml(url)
     if (page.kind === 'blocked') {
-      await save(null, [db.prepare("UPDATE lb_members SET profile = 'blocked' WHERE username = ?1").bind(u)])
+      // Un profil déjà lu (collecte depuis le navigateur) le reste : seule la date dit son âge.
+      await save(null, [db.prepare("UPDATE lb_members SET profile = CASE WHEN profile = 'ok' THEN 'ok' ELSE 'blocked' END WHERE username = ?1").bind(u)])
       return 'blocked'
     }
     if (page.kind === 'error') {
@@ -756,7 +913,7 @@ async function advanceMember(db: D1Database, member: MemberRow, budget: Budget, 
       continue
     }
 
-    const grid = parseGrid(html)
+    const grid = parseGrid(html, crawl.page)
     const extra: D1PreparedStatement[] = []
     if (grid.items.length > 0) {
       extra.push(filmStatement(db, gridFilms(grid.items)))
@@ -812,9 +969,16 @@ async function resolveShortLinks(db: D1Database, budget: Budget, now: number): P
     .bind(now - DAY_MS, budget.short)
     .all<{ key: string }>()
   for (const { key } of pending.results) {
+    const code = key.slice('boxd:'.length)
+    // Une grille lue depuis a pu donner ce code : fusion sans requête.
+    const seen = await db.prepare("SELECT key FROM lb_films WHERE boxd = ?1 AND key NOT LIKE 'boxd:%'").bind(code).first<{ key: string }>()
+    if (seen) {
+      await mergeFilm(db, key, seen.key)
+      continue
+    }
     if (budget.short <= 0) return
     budget.short--
-    const slug = await resolveShortLink(key.slice('boxd:'.length))
+    const slug = await resolveShortLink(code)
     if (slug === 'error' || slug === null) {
       // Réessayer demain (avg_at sert ici de date de tentative).
       await db.prepare('UPDATE lb_films SET avg_at = ?2 WHERE key = ?1').bind(key, now).run()
@@ -844,6 +1008,7 @@ async function mergeFilm(db: D1Database, from: string, to: string): Promise<void
     db.prepare('UPDATE OR IGNORE lb_watchlist SET film = ?2 WHERE film = ?1').bind(from, to),
     db.prepare('DELETE FROM lb_watchlist WHERE film = ?1').bind(from),
     db.prepare('UPDATE lb_members SET favorites = replace(favorites, ?1, ?2) WHERE favorites LIKE ?3').bind(JSON.stringify(from), JSON.stringify(to), `%${from}%`),
+    db.prepare('UPDATE lb_films SET boxd = COALESCE(boxd, (SELECT boxd FROM lb_films WHERE key = ?1)) WHERE key = ?2').bind(from, to),
     db.prepare('DELETE FROM lb_films WHERE key = ?1').bind(from),
   ])
 }

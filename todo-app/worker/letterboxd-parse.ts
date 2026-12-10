@@ -26,6 +26,8 @@ export interface RssFeed {
 
 export interface GridItem {
   slug: string
+  /** Code du lien court `boxd.it/<lid>`, celui de l'export : rapproche sans passer par le titre. */
+  lid: string | null
   title: string | null
   year: number | null
   rating: number | null
@@ -149,11 +151,22 @@ function splitNameYear(name: string): { title: string; year: number | null } {
   return m ? { title: m[1], year: toYear(m[2]) } : { title: name, year: null }
 }
 
+/** L'identifiant court : `data-postered-identifier` vaut le code, ou un JSON qui le contient (`"lid"`). */
+function lidOf(chunk: string): string | null {
+  const raw = attr(chunk, ['data-postered-identifier'])
+  if (!raw) return null
+  if (/^[A-Za-z0-9]{2,12}$/.test(raw)) return raw
+  const m = raw.match(/"lid"\s*:\s*"([A-Za-z0-9]{2,12})"/)
+  return m ? m[1] : null
+}
+
 /**
  * Une page de grille de films : `/<pseudo>/films/page/N/` (notes dans
- * `rated-N`, en demi-étoiles) ou `/<pseudo>/watchlist/page/N/`.
+ * `rated-N`, en demi-étoiles) ou `/<pseudo>/watchlist/page/N/`. `page` est
+ * le numéro de cette page : une suite existe si un lien de pagination
+ * (`.paginate-page`) mène plus loin, ou s'il y a un lien « suivant ».
  */
-export function parseGrid(html: string): GridPage {
+export function parseGrid(html: string, page = 1): GridPage {
   const items: GridItem[] = []
   const seen = new Set<string>()
   // Chaque affiche commence par un <li> ; on lit le morceau jusqu'au suivant.
@@ -167,12 +180,14 @@ export function parseGrid(html: string): GridPage {
     const rated = chunk.match(/\brated-(\d{1,2})\b/)
     items.push({
       slug,
+      lid: lidOf(chunk),
       title: named.title,
       year: named.year,
       rating: rated ? toRating(Number(rated[1]) / 2) : null,
     })
   }
-  const hasNext = /class="next"/.test(html) || /class="[^"]*\bpaginate-next\b/.test(html)
+  const pages = [...html.matchAll(/\/page\/(\d+)\/?"/g)].map((m) => Number(m[1]))
+  const hasNext = /class="next"/.test(html) || /class="[^"]*\bpaginate-next\b/.test(html) || pages.some((n) => n > page)
   return { items, hasNext }
 }
 

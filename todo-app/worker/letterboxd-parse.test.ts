@@ -47,8 +47,8 @@ describe('parseGrid', () => {
     </ul><div class="pagination"><a class="next" href="/x/films/page/2/">Older</a></div>`
     expect(parseGrid(html)).toEqual({
       items: [
-        { slug: 'parasite-2019', title: 'Parasite', year: null, rating: 4.5 },
-        { slug: 'cars', title: 'Cars', year: null, rating: null },
+        { slug: 'parasite-2019', lid: null, title: 'Parasite', year: null, rating: 4.5 },
+        { slug: 'cars', lid: null, title: 'Cars', year: null, rating: null },
       ],
       hasNext: true,
     })
@@ -58,7 +58,24 @@ describe('parseGrid', () => {
     const html = `<li class="griditem"><div class="react-component" data-component-class="LazyPoster"
       data-item-name="Amélie" data-item-full-display-name="Amélie (2001)" data-item-slug="amelie"></div>
       <span class="rating rated-10"></span></li>`
-    expect(parseGrid(html)).toEqual({ items: [{ slug: 'amelie', title: 'Amélie', year: 2001, rating: 5 }], hasNext: false })
+    expect(parseGrid(html)).toEqual({ items: [{ slug: 'amelie', lid: null, title: 'Amélie', year: 2001, rating: 5 }], hasNext: false })
+  })
+
+  it('reads the short-link identifier, plain or inside JSON', () => {
+    const html = `<li class="griditem"><div data-item-name="Heat (1995)" data-item-slug="heat" data-postered-identifier="2a9q"></div></li>
+      <li class="griditem"><div data-item-name="Up (2009)" data-item-slug="up"
+        data-postered-identifier="{&quot;lid&quot;:&quot;1Xk4&quot;,&quot;uid&quot;:&quot;film:12345&quot;,&quot;type&quot;:&quot;film&quot;}"></div></li>`
+    expect(parseGrid(html).items.map((i) => [i.slug, i.lid, i.year])).toEqual([['heat', '2a9q', 1995], ['up', '1Xk4', 2009]])
+  })
+
+  it('sees a further page in the numbered pagination, not on the last page', () => {
+    const pagination = `<div class="paginate-pages"><ul>
+      <li class="paginate-page"><a href="/x/films/">1</a></li>
+      <li class="paginate-page paginate-current"><span>2</span></li>
+      <li class="paginate-page"><a href="/x/films/page/3/">3</a></li></ul></div>`
+    const item = '<li class="griditem"><div data-item-slug="cars"></div></li>'
+    expect(parseGrid(item + pagination, 2).hasNext).toBe(true)
+    expect(parseGrid(item + pagination, 3).hasNext).toBe(false)
   })
 
   it('finds nothing on an empty page', () => {

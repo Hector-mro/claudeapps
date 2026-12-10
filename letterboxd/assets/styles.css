@@ -326,6 +326,12 @@ input[type='search']::-webkit-search-cancel-button { filter: grayscale(1) bright
 .help { margin: 24px 0 0; border: 1px solid var(--line); border-radius: var(--radius); padding: 0 14px; }
 .help summary { cursor: pointer; padding: 12px 0; color: var(--text-2); }
 .help p { color: var(--text-2); font-size: 0.92rem; margin: 0 0 14px; }
+.collect { margin-top: 36px; }
+.collect .steps { margin: 0 0 12px; padding-left: 1.3em; color: var(--text-2); font-size: 0.95rem; }
+.collect .steps li { margin: 0 0 10px; }
+.collect .bookmarklet { margin-left: 4px; cursor: grab; }
+.collect .bookmarklet.disabled { opacity: 0.5; cursor: default; }
+.collect #collect-msg { margin-top: 10px; }
 .share { margin-top: 36px; }
 .share input { color: var(--text-2); }
 
