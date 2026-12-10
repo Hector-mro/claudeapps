@@ -6,7 +6,7 @@
  * cache sert de repli hors ligne. Les icônes, elles, ne changent pratiquement
  * jamais : cache d'abord, mise à jour en arrière-plan.
  */
-var CACHE = 'cineclub-v1';
+var CACHE = 'cineclub-v2';
 var ASSETS = [
   './',
   './index.html',
@@ -15,6 +15,7 @@ var ASSETS = [
   './assets/api.js',
   './assets/stats.js',
   './assets/export.js',
+  './assets/collect.js',
   './assets/fonts/source-serif-4-latin-600-normal.woff2',
   './manifest.webmanifest',
   './icons/icon.svg',

@@ -8,7 +8,7 @@
  *
  * Ouvrir le lien d'un groupe l'ajoute à cet appareil : c'est ainsi qu'on le partage.
  */
-import { api, ApiError, local } from './api.js';
+import { API, api, ApiError, local } from './api.js';
 import { analyse, HALF_STARS } from './stats.js';
 import { readExport } from './export.js';
 
@@ -612,6 +612,39 @@ function memberStatus(m) {
   return { text: 'Seulement les 50 derniers visionnages : importez son export pour tout son historique.', warn: true };
 }
 
+let collectSource = null;
+
+/** Le favori « Collecter » : assets/collect.js, configuré pour ce groupe. */
+async function setupBookmarklet(group) {
+  const a = document.getElementById('bookmarklet');
+  a.addEventListener('click', (e) => {
+    e.preventDefault();
+    const out = document.getElementById('collect-msg');
+    out.textContent = 'Ne cliquez pas ici : glissez le bouton dans la barre de favoris, puis cliquez-le sur letterboxd.com.';
+  });
+  try {
+    if (!collectSource) {
+      const res = await fetch('./assets/collect.js');
+      if (!res.ok) throw new Error(String(res.status));
+      collectSource = (await res.text()).replace(/^\s*\/\*[\s\S]*?\*\/\s*/, '').replace(/\n\s+/g, '\n').trim();
+    }
+  } catch (e) {
+    a.removeAttribute('href');
+    a.classList.add('disabled');
+    return;
+  }
+  const cfg = {
+    api: API,
+    app: `${location.origin}${location.pathname}`,
+    group: group.id,
+    name: group.name,
+    label: `Collecter · ${group.name}`,
+    members: group.members.filter((m) => m.status !== 'missing').map((m) => m.username),
+    dev: /^http:\/\/(127\.0\.0\.1|localhost)[:/]/.test(API),
+  };
+  a.href = `javascript:${encodeURIComponent(`${collectSource}(${JSON.stringify(cfg)});void 0`)}`;
+}
+
 async function renderMembers(id) {
   const cached = local.cached(id);
   if (!cached) loadingView('Membres');
@@ -658,6 +691,19 @@ function drawMembers(group, offline) {
       <span class="label">Ajouter un membre</span>
       <div id="picker"></div>
     </div>
+
+    <section class="collect">
+      <h2>Collecter depuis Letterboxd</h2>
+      <p class="lede-s">Letterboxd empêche souvent le serveur de lire un profil en entier. Depuis un ordinateur, ce favori lit les profils du groupe dans votre navigateur, comme si vous les parcouriez, puis envoie le résultat ici.</p>
+      <ol class="steps">
+        <li>Glissez ce bouton dans la barre de favoris : <a class="btn small bookmarklet" id="bookmarklet" href="#" draggable="true">Collecter · ${esc(group.name)}</a></li>
+        <li>Ouvrez letterboxd.com dans un onglet, puis cliquez sur le favori. Comptez une à deux minutes par membre, onglet ouvert.</li>
+      </ol>
+      <p class="hint">Si le navigateur bloque l’envoi, le favori télécharge un fichier cineclub-….json : importez-le ici.</p>
+      <label class="btn small">${icon('upload')}Importer une collecte
+        <input type="file" accept=".json,application/json" hidden id="collect-file"></label>
+      <p class="hint" id="collect-msg" aria-live="polite"></p>
+    </section>
 
     <details class="help">
       <summary>Importer l’historique complet</summary>
@@ -735,6 +781,31 @@ function drawMembers(group, offline) {
     }
     input.value = '';
   }));
+
+  setupBookmarklet(group);
+
+  const collectFile = document.getElementById('collect-file');
+  collectFile.addEventListener('change', async () => {
+    const out = document.getElementById('collect-msg');
+    out.classList.remove('warn');
+    out.textContent = 'Lecture du fichier…';
+    try {
+      let data;
+      try { data = JSON.parse(await collectFile.files[0].text()); }
+      catch (e) { throw new Error('Ce fichier n’est pas une collecte Ciné-club.'); }
+      if (!data || data.cineclub !== 'collecte' || !Array.isArray(data.members)) throw new Error('Ce fichier n’est pas une collecte Ciné-club.');
+      if (data.group !== group.id) throw new Error('Cette collecte est celle d’un autre groupe.');
+      out.textContent = 'Envoi…';
+      const res = await api.collect(group.id, { members: data.members, averages: data.averages || [] });
+      out.textContent = `Importé : ${plural(res.members, 'profil', 'profils')}, ${plural(res.ratings, 'note', 'notes')}, ${plural(res.averages, 'moyenne', 'moyennes')}.`;
+      const fresh = await loadGroup(group.id);
+      if (fresh.group) setTimeout(() => { if (currentlyOn(`g/${group.id}/membres`)) drawMembers(fresh.group, false); }, 1800);
+    } catch (error) {
+      out.classList.add('warn');
+      out.textContent = error instanceof ApiError ? failure(error) : error.message;
+    }
+    collectFile.value = '';
+  });
 
   document.getElementById('share-btn').addEventListener('click', async () => {
     if (navigator.share) {

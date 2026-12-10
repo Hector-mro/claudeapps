@@ -127,6 +127,8 @@ export default {
 function corsHeaders(request: Request, env: Env): Record<string, string> {
   const origin = request.headers.get('origin')
   const allowed = env.ALLOWED_ORIGIN.split(',').map((o) => o.trim())
+  // Ciné-club's « Collecter » button runs on letterboxd.com and calls its own routes from there.
+  if (new URL(request.url).pathname.startsWith('/api/lb/')) allowed.push('https://letterboxd.com', ...(env.LETTERBOXD_ORIGIN ? [env.LETTERBOXD_ORIGIN] : []))
   if (!origin || !allowed.includes(origin)) return { vary: 'Origin' }
   return {
     'access-control-allow-origin': origin,

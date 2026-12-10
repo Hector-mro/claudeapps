@@ -173,7 +173,7 @@ async function route(request: Request, env: LetterboxdEnv, ctx: ExecutionContext
     return json({ id })
   }
 
-  const m = pathname.match(/^\/api\/lb\/groups\/([a-z0-9]{12})(?:\/(update|delete|refresh|import))?$/)
+  const m = pathname.match(/^\/api\/lb\/groups\/([a-z0-9]{12})(?:\/(update|delete|refresh|import|collect))?$/)
   if (!m || !GROUP_ID_RE.test(m[1])) return json({ error: 'not_found' }, 404)
   const id = m[1]
   const action = m[2] ?? null
@@ -243,6 +243,12 @@ async function route(request: Request, env: LetterboxdEnv, ctx: ExecutionContext
     if (!parsed) return json({ error: 'bad_request' }, 400)
     const counts = await importExport(db, username, parsed, now)
     return json({ ok: true, ...counts })
+  }
+
+  if (action === 'collect') {
+    const parsed = parseCollect(await readBody(request), current)
+    if (!parsed) return json({ error: 'bad_request' }, 400)
+    return json({ ok: true, ...(await storeCollect(db, parsed, now)) })
   }
 
   return json({ error: 'not_found' }, 404)
@@ -663,6 +669,143 @@ async function importExport(db: D1Database, username: string, body: ImportBody, 
   return { ratings: ratings.length, watchlist: wanted.length }
 }
 
+// ------------------------------------------------------------------ collecte depuis le navigateur
+
+// Le bouton « Collecter » (../letterboxd/assets/collect.js) lit, dans le
+// navigateur de quelqu'un ouvert sur letterboxd.com, les pages que le Worker ne
+// peut pas lire : tous les films notés, la liste d'envies, les favoris, et la
+// moyenne des films. Il les envoie ici, directement ou par un fichier importé
+// dans l'application. Seuls les membres du groupe sont acceptés.
+
+export interface CollectFilm {
+  slug: string
+  lid: string | null
+  title: string
+  year: number | null
+  rating: number | null
+}
+
+export interface CollectMember {
+  username: string
+  /** Toutes les pages ont été lues : ce qui manque n'est plus noté. */
+  complete: boolean
+  films: CollectFilm[]
+  watchlist: CollectFilm[] | null
+  favorites: string[] | null
+}
+
+export interface CollectBody {
+  members: CollectMember[]
+  averages: { slug: string; avg: number; title: string | null; year: number | null }[]
+}
+
+const SLUG_RE = /^[a-z0-9-]{1,120}$/
+
+function collectFilms(value: unknown, withRating: boolean): CollectFilm[] | null {
+  if (!Array.isArray(value) || value.length > MAX_IMPORT_ROWS) return null
+  const out: CollectFilm[] = []
+  for (const v of value) {
+    if (typeof v !== 'object' || v === null) return null
+    const f = v as Record<string, unknown>
+    if (typeof f.slug !== 'string' || !SLUG_RE.test(f.slug)) return null
+    const title = typeof f.title === 'string' && f.title.length > 0 && f.title.length <= 300 ? f.title : f.slug.replace(/-/g, ' ')
+    const year = typeof f.year === 'number' && Number.isInteger(f.year) && f.year > 1870 && f.year < 2100 ? f.year : null
+    const lid = typeof f.lid === 'string' && /^[A-Za-z0-9]{2,12}$/.test(f.lid) ? f.lid : null
+    const rating = withRating && typeof f.rating === 'number' && f.rating >= 0.5 && f.rating <= 5 ? Math.round(f.rating * 2) / 2 : null
+    out.push({ slug: f.slug, lid, title, year, rating })
+  }
+  return out
+}
+
+/** Le corps d'une collecte, ou null s'il est mal formé ou nomme quelqu'un hors du groupe. */
+export function parseCollect(body: Record<string, unknown> | null, groupMembers: string[]): CollectBody | null {
+  if (!body || !Array.isArray(body.members) || body.members.length > MAX_MEMBERS) return null
+  const members: CollectMember[] = []
+  for (const v of body.members) {
+    if (typeof v !== 'object' || v === null) return null
+    const m = v as Record<string, unknown>
+    const username = normalizeUsername(m.username)
+    if (!username || !groupMembers.includes(username)) return null
+    const films = collectFilms(m.films ?? [], true)
+    const watchlist = m.watchlist == null ? null : collectFilms(m.watchlist, false)
+    if (!films || (m.watchlist != null && !watchlist)) return null
+    const favorites = Array.isArray(m.favorites)
+      ? m.favorites.filter((s): s is string => typeof s === 'string' && SLUG_RE.test(s)).slice(0, 4)
+      : null
+    members.push({ username, complete: m.complete === true, films, watchlist, favorites })
+  }
+  const averages: CollectBody['averages'] = []
+  if (body.averages !== undefined) {
+    if (!Array.isArray(body.averages) || body.averages.length > MAX_IMPORT_ROWS) return null
+    for (const v of body.averages) {
+      if (typeof v !== 'object' || v === null) return null
+      const a = v as Record<string, unknown>
+      if (typeof a.slug !== 'string' || !SLUG_RE.test(a.slug) || typeof a.avg !== 'number' || !(a.avg > 0 && a.avg <= 5)) continue
+      averages.push({
+        slug: a.slug,
+        avg: Math.round(a.avg * 100) / 100,
+        title: typeof a.title === 'string' && a.title.length <= 300 ? a.title : null,
+        year: typeof a.year === 'number' && Number.isInteger(a.year) ? a.year : null,
+      })
+    }
+  }
+  return { members, averages }
+}
+
+async function storeCollect(db: D1Database, body: CollectBody, now: number): Promise<{ members: number; ratings: number; averages: number }> {
+  let ratings = 0
+  for (const m of body.members) {
+    const u = m.username
+    const statements: D1PreparedStatement[] = []
+    const films = [...m.films, ...(m.watchlist ?? [])]
+    for (let i = 0; i < films.length; i += 1500) {
+      statements.push(filmStatement(db, films.slice(i, i + 1500).map((f) => ({ key: f.slug, title: f.title, year: f.year, boxd: f.lid }))))
+    }
+    const rated = m.films.filter((f) => f.rating !== null).map((f) => ({ film: f.slug, rating: f.rating as number, at: now }))
+    ratings += rated.length
+    for (let i = 0; i < rated.length; i += 3000) statements.push(ratingStatement(db, u, rated.slice(i, i + 3000), 'profile'))
+    if (m.complete) {
+      // Même prudence que la lecture par le Worker : effacer ce qui n'a pas été revu
+      // seulement si la collecte a trouvé au moins la moitié des notes connues.
+      const before = await db.prepare('SELECT COUNT(*) AS n FROM lb_ratings WHERE username = ?1').bind(u).first<{ n: number }>()
+      if (rated.length > 0 && rated.length >= (before?.n ?? 0) / 2) {
+        statements.push(db.prepare("DELETE FROM lb_ratings WHERE username = ?1 AND updated_at < ?2 AND source != 'rss'").bind(u, now))
+      }
+      statements.push(db.prepare("UPDATE lb_members SET profile = 'ok', profile_at = ?2 WHERE username = ?1").bind(u, now))
+    }
+    if (m.watchlist) {
+      statements.push(db.prepare('DELETE FROM lb_watchlist WHERE username = ?1').bind(u))
+      if (m.watchlist.length > 0) statements.push(watchlistStatement(db, u, m.watchlist.map((f) => f.slug), 'profile', now))
+    }
+    if (m.favorites && m.favorites.length > 0) {
+      statements.push(db.prepare('UPDATE lb_members SET favorites = ?2 WHERE username = ?1').bind(u, JSON.stringify(m.favorites)))
+    }
+    if (statements.length > 0) await db.batch(statements)
+  }
+  if (body.averages.length > 0) {
+    // Seulement les films déjà connus : une collecte ne crée pas de film par sa moyenne.
+    await db
+      .prepare(
+        `UPDATE lb_films SET
+           avg = (SELECT json_extract(value, '$.avg') FROM json_each(?1) WHERE json_extract(value, '$.slug') = lb_films.key),
+           title = COALESCE((SELECT json_extract(value, '$.title') FROM json_each(?1) WHERE json_extract(value, '$.slug') = lb_films.key), title),
+           year = COALESCE((SELECT json_extract(value, '$.year') FROM json_each(?1) WHERE json_extract(value, '$.slug') = lb_films.key), year),
+           avg_at = ?2
+         WHERE key IN (SELECT json_extract(value, '$.slug') FROM json_each(?1))`,
+      )
+      .bind(JSON.stringify(body.averages), now)
+      .run()
+  }
+  // Les films de l'export en attente de leur slug : une grille vient peut-être de donner leur code.
+  await db.batch([
+    db.prepare(
+      `UPDATE lb_films SET avg_at = NULL WHERE key LIKE 'boxd:%'
+       AND substr(key, 6) IN (SELECT boxd FROM lb_films WHERE boxd IS NOT NULL AND key NOT LIKE 'boxd:%')`,
+    ),
+  ])
+  return { members: body.members.length, ratings, averages: body.averages.length }
+}
+
 // ------------------------------------------------------------------ cron
 
 interface Budget {
@@ -750,7 +893,8 @@ async function advanceMember(db: D1Database, member: MemberRow, budget: Budget, 
       : `${SITE}/${u}/watchlist/page/${crawl.page}/`
     const page = await fetchHtml(url)
     if (page.kind === 'blocked') {
-      await save(null, [db.prepare("UPDATE lb_members SET profile = 'blocked' WHERE username = ?1").bind(u)])
+      // Un profil déjà lu (collecte depuis le navigateur) le reste : seule la date dit son âge.
+      await save(null, [db.prepare("UPDATE lb_members SET profile = CASE WHEN profile = 'ok' THEN 'ok' ELSE 'blocked' END WHERE username = ?1").bind(u)])
       return 'blocked'
     }
     if (page.kind === 'error') {

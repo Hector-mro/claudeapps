@@ -1,7 +1,7 @@
 /* Ciné-club — le serveur (todo-app/worker/letterboxd.ts) et la mémoire de l'appareil. */
 
 // Même Worker que Tâches et Lexique. `localStorage['cineclub.api']` le remplace en développement.
-const API = (() => {
+export const API = (() => {
   try { return localStorage.getItem('cineclub.api') || 'https://taches-api.lacaille.workers.dev'; }
   catch (e) { return 'https://taches-api.lacaille.workers.dev'; }
 })();
@@ -42,6 +42,7 @@ export const api = {
   deleteGroup: (id) => call(`/api/lb/groups/${id}/delete`, { method: 'POST', body: {} }),
   refresh: (id) => call(`/api/lb/groups/${id}/refresh`, { method: 'POST', body: {} }),
   importExport: (id, payload) => call(`/api/lb/groups/${id}/import`, { method: 'POST', body: payload }),
+  collect: (id, payload) => call(`/api/lb/groups/${id}/collect`, { method: 'POST', body: payload }),
 };
 
 // ------------------------------------------------------------------ mémoire locale
