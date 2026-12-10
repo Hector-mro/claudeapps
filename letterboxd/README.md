@@ -1,4 +1,4 @@
-# 🎞️ Ciné-club
+# 🎞️ unboxd
 
 Les notes Letterboxd d'un groupe d'amis, comparées : la feuille « Statistiques
 Letterboxd entre amis » devenue application, à ajouter à l'écran d'accueil.

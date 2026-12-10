@@ -1,4 +1,4 @@
-/* Ciné-club — les calculs.
+/* unboxd — les calculs.
  *
  * Fonctions pures : elles prennent les données d'un groupe telles que le
  * serveur les envoie (todo-app/worker/letterboxd.ts, `GroupData`) et

@@ -1,4 +1,4 @@
-/* Ciné-club — le bouton « Collecter », à lancer sur letterboxd.com.
+/* unboxd — le bouton « Collecter », à lancer sur letterboxd.com.
  *
  * Ce fichier n'est pas chargé par l'application : l'écran Membres en fait un
  * favori (« javascript:… ») avec la configuration du groupe (CFG). Cliqué sur
@@ -34,7 +34,7 @@
     'font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;text-align:left');
   var title = document.createElement('div');
   title.setAttribute('style', 'font-weight:600;margin-bottom:6px');
-  title.textContent = 'Ciné-club · ' + CFG.name;
+  title.textContent = 'unboxd · ' + CFG.name;
   var line = document.createElement('div');
   line.setAttribute('style', 'color:#a3b0bc');
   var action = document.createElement('button');
@@ -197,7 +197,7 @@
     var url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
     var a = document.createElement('a');
     a.href = url;
-    a.download = 'cineclub-' + CFG.group + '.json';
+    a.download = 'unboxd-' + CFG.group + '.json';
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -268,7 +268,7 @@
     else if (outcome === 'gone') finish('Ce groupe n’existe plus sur le serveur.');
     else {
       download(payload);
-      finish(note + 'Le navigateur n’a pas laissé envoyer les données : un fichier vient d’être téléchargé (' + summary + '). Importez-le dans Ciné-club, écran Membres, « Importer une collecte ».', link);
+      finish(note + 'Le navigateur n’a pas laissé envoyer les données : un fichier vient d’être téléchargé (' + summary + '). Importez-le dans unboxd, écran Membres, « Importer une collecte ».', link);
     }
   }
 

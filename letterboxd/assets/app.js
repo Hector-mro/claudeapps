@@ -1,4 +1,4 @@
-/* Ciné-club — l'interface.
+/* unboxd — l'interface.
  *
  * Quatre écrans, choisis par l'adresse (#…) :
  *   #/              les groupes de cet appareil
@@ -113,7 +113,7 @@ function renderHome() {
   const groups = local.groups();
   app.innerHTML = `
     <header class="top">
-      <h1>Ciné-club</h1>
+      <h1>unboxd</h1>
       <p class="lede">Vos notes Letterboxd comparées entre amis : qui est sévère, qui a les mêmes goûts, quoi voir ensemble.</p>
     </header>
     ${groups.length ? `
@@ -378,8 +378,8 @@ function drawGroup(group, { stale = false, refreshing = false } = {}) {
     <p class="meta">${stale ? (refreshing ? 'Mise à jour…' : 'Hors ligne : dernière version reçue.') : esc(freshness(group))}${syncing && !stale ? ' · lecture des profils en cours' : ''}</p>
     ${partial.length ? `
       <p class="notice">Pour ${esc(joinNames(partial.map((m) => a.data.people.find((p) => p.username === m.username)?.name || m.username)))},
-      seuls les 50 derniers visionnages sont lus : Letterboxd ne laisse pas lire tout le profil.
-      <a href="#/g/${group.id}/membres">Importer ${partial.length > 1 ? 'leur' : 'son'} export</a> donne l’historique complet.</p>` : ''}
+      seuls les 50 derniers visionnages sont lus pour l’instant.
+      Pour tout l’historique, lancez <a href="#/g/${group.id}/membres">« Collecter »</a> depuis letterboxd.com sur un ordinateur.</p>` : ''}
 
     <nav class="toc" aria-label="Sections">${SECTIONS.map(([id, label]) => `<a href="#${id}" data-section="${id}">${label}</a>`).join('')}</nav>
 
@@ -595,7 +595,7 @@ function sectionCaveats() {
       <li>Avec moins d’une trentaine de notes, ou moins de 10 films en commun, les résultats d’une personne ou d’une paire sont indicatifs.</li>
       <li>Les notes sont des demi-étoiles : médianes, corrélation de Spearman et test de Wilcoxon sont plus robustes que les moyennes et le test t.</li>
       <li>La moyenne Letterboxd inclut votre propre note ; l’effet est négligeable sauf pour les films très peu notés.</li>
-      <li>Sans l’historique complet (page du profil ou export), seuls les 50 derniers visionnages d’une personne comptent.</li>
+      <li>Sans l’historique complet (« Collecter » ou export), seuls les 50 derniers visionnages d’une personne comptent.</li>
     </ul>`);
 }
 
@@ -609,7 +609,7 @@ function memberStatus(m) {
   if (m.importedAt) parts.push(`export importé le ${fmtDate.format(new Date(m.importedAt))}`);
   if (parts.length) return { text: `${parts.join(', ')}.`.replace(/^./, (c) => c.toUpperCase()), warn: false };
   if (m.syncing) return { text: 'Lecture du profil en cours…', warn: false };
-  return { text: 'Seulement les 50 derniers visionnages : importez son export pour tout son historique.', warn: true };
+  return { text: 'Seulement les 50 derniers visionnages pour l’instant : lancez « Collecter » (plus bas) pour tout son historique.', warn: true };
 }
 
 let collectSource = null;
@@ -699,15 +699,15 @@ function drawMembers(group, offline) {
         <li>Glissez ce bouton dans la barre de favoris : <a class="btn small bookmarklet" id="bookmarklet" href="#" draggable="true">Collecter · ${esc(group.name)}</a></li>
         <li>Ouvrez letterboxd.com dans un onglet, puis cliquez sur le favori. Comptez une à deux minutes par membre, onglet ouvert.</li>
       </ol>
-      <p class="hint">Si le navigateur bloque l’envoi, le favori télécharge un fichier cineclub-….json : importez-le ici.</p>
+      <p class="hint">Si le navigateur bloque l’envoi, le favori télécharge un fichier unboxd-….json : importez-le ici.</p>
       <label class="btn small">${icon('upload')}Importer une collecte
         <input type="file" accept=".json,application/json" hidden id="collect-file"></label>
       <p class="hint" id="collect-msg" aria-live="polite"></p>
     </section>
 
     <details class="help">
-      <summary>Importer l’historique complet</summary>
-      <p>Letterboxd ne laisse pas toujours lire tout un profil. Dans ce cas, seuls les 50 derniers visionnages de la personne comptent. Pour tout son historique, elle exporte ses données : sur letterboxd.com, <b>Settings → Data → Export your data</b>. Elle reçoit une archive .zip, à importer ici avec le bouton « Importer » sur sa ligne (l’archive entière, ou ratings.csv et watchlist.csv). Les nouvelles notes s’y ajoutent ensuite chaque semaine.</p>
+      <summary>Autre solution : l’export Letterboxd</summary>
+      <p>Sans ordinateur, chacun peut envoyer son propre historique : sur letterboxd.com, <b>Settings → Data → Export your data</b>. Elle reçoit une archive .zip, à importer ici avec le bouton « Importer » sur sa ligne (l’archive entière, ou ratings.csv et watchlist.csv). Les nouvelles notes s’y ajoutent ensuite chaque semaine.</p>
     </details>
 
     <section class="share">
@@ -792,8 +792,8 @@ function drawMembers(group, offline) {
     try {
       let data;
       try { data = JSON.parse(await collectFile.files[0].text()); }
-      catch (e) { throw new Error('Ce fichier n’est pas une collecte Ciné-club.'); }
-      if (!data || data.cineclub !== 'collecte' || !Array.isArray(data.members)) throw new Error('Ce fichier n’est pas une collecte Ciné-club.');
+      catch (e) { throw new Error('Ce fichier n’est pas une collecte unboxd.'); }
+      if (!data || data.cineclub !== 'collecte' || !Array.isArray(data.members)) throw new Error('Ce fichier n’est pas une collecte unboxd.');
       if (data.group !== group.id) throw new Error('Cette collecte est celle d’un autre groupe.');
       out.textContent = 'Envoi…';
       const res = await api.collect(group.id, { members: data.members, averages: data.averages || [] });

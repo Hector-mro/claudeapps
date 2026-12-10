@@ -12,7 +12,7 @@ reste servie sur ce même site — voir plus bas.
 | 🕵️ **Undercover** | Le jeu de bluff et de déduction, à plusieurs autour d'un seul téléphone. | [`undercover/`](undercover/) |
 | ♜ **Coordonnées** | Entraînement aux coordonnées de l'échiquier : trouver, nommer, couleur — avec statistiques par case. | [`chess-coords/`](chess-coords/) |
 | 📖 **Lexique** | Chercher un mot anglais ou espagnol en lisant, puis l'apprendre en cartes à répétition espacée. | [`lexique/`](lexique/) |
-| 🎞️ **Ciné-club** | Statistiques Letterboxd entre amis, par groupe : profils de notation, goûts communs, sévérité, envies partagées. | [`letterboxd/`](letterboxd/) |
+| 🎞️ **unboxd** | Statistiques Letterboxd entre amis, par groupe : profils de notation, goûts communs, sévérité, envies partagées. | [`letterboxd/`](letterboxd/) |
 | 🍃 **Tâches** | Liste de tâches sobre avec échéances, difficulté et une pointe de progression (série de jours, niveau). | [`todo-app/`](todo-app/) |
 | 🏠 **Maison** | Tâches ménagères d'un foyer de deux adultes : un écran mural en lecture seule, une interface téléphone. | [`maison/`](maison/) |
 

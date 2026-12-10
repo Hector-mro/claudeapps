@@ -5,7 +5,7 @@
 // and right after a sync that brings tasks added for the other person. And the
 // daily reminder of Lexique, another app of the site (`lexique.ts`): its two
 // routes come before the access-code check, Lexique having no code. Same for
-// Ciné-club (`letterboxd.ts`, Letterboxd stats between friends), whose groups
+// unboxd (`letterboxd.ts`, Letterboxd stats between friends), whose groups
 // open by an unguessable id and which refreshes its data on its own cron.
 import type { SyncChanges, SyncSnapshot } from '../src/types'
 import { parseChanges, parsePushSubscribeBody } from '../src/validation'
@@ -28,7 +28,7 @@ const LETTERBOXD_CRON = '2-57/5 * * * *'
 interface Env extends NotifyEnv {
   /** The shared access code — `wrangler secret put ACCESS_KEY`. */
   ACCESS_KEY: string
-  /** Development only: a local fake Letterboxd for Ciné-club (`worker/letterboxd.ts`). */
+  /** Development only: a local fake Letterboxd for unboxd (`worker/letterboxd.ts`). */
   LETTERBOXD_ORIGIN?: string
   /** Comma-separated origins allowed to call the API: the Pages site (localhost in `.dev.vars`). */
   ALLOWED_ORIGIN: string
@@ -114,7 +114,7 @@ export default {
   },
 
   scheduled(controller, env, ctx) {
-    // Ciné-club has its own trigger: a slow Letterboxd can't hold up the notifications.
+    // unboxd has its own trigger: a slow Letterboxd can't hold up the notifications.
     if (controller.cron === LETTERBOXD_CRON) {
       ctx.waitUntil(runLetterboxd(env, controller.scheduledTime))
       return
@@ -127,7 +127,7 @@ export default {
 function corsHeaders(request: Request, env: Env): Record<string, string> {
   const origin = request.headers.get('origin')
   const allowed = env.ALLOWED_ORIGIN.split(',').map((o) => o.trim())
-  // Ciné-club's « Collecter » button runs on letterboxd.com and calls its own routes from there.
+  // unboxd's « Collecter » button runs on letterboxd.com and calls its own routes from there.
   if (new URL(request.url).pathname.startsWith('/api/lb/')) allowed.push('https://letterboxd.com', ...(env.LETTERBOXD_ORIGIN ? [env.LETTERBOXD_ORIGIN] : []))
   if (!origin || !allowed.includes(origin)) return { vary: 'Origin' }
   return {

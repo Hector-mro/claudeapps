@@ -172,8 +172,8 @@ npm run db:migrate:remote
 npm run worker:deploy
 ```
 
-Le même Worker sert aussi **Ciné-club** (`../letterboxd/`, voir
-`worker/letterboxd.ts`) : la migration `0004_letterboxd.sql` et le second
+Le même Worker sert aussi **unboxd** (`../letterboxd/`, voir
+`worker/letterboxd.ts`) : les migrations `0004_letterboxd.sql` et `0005_letterboxd_index.sql` et le second
 déclencheur cron (`2-57/5 * * * *`) arrivent avec `npm run db:migrate:remote`
 puis `npm run worker:deploy` (et `npx wrangler triggers deploy` si le
 nouveau déclencheur ne part pas).
