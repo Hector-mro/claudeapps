@@ -124,7 +124,7 @@ function renderHome() {
             ${icon('chevron')}
           </a></li>`).join('')}
       </ul>` : `
-      <p class="empty">Aucun groupe sur ce téléphone. Créez-en un avec les pseudos Letterboxd de vos amis, ou ouvrez le lien qu’un ami vous a envoyé.</p>`}
+      <p class="empty">Aucun groupe sur cet appareil. Créez-en un avec les pseudos Letterboxd de vos amis, ou ouvrez le lien qu’un ami vous a envoyé.</p>`}
     <div class="actions">
       <a class="btn primary" href="#/nouveau">${icon('plus')}Nouveau groupe</a>
     </div>
@@ -300,7 +300,7 @@ function missingView(id) {
   app.innerHTML = `
     <header class="bar"><a class="icon-btn" href="#/" aria-label="Retour">${icon('back')}</a><h1 class="bar-title">Groupe introuvable</h1></header>
     <p class="empty">Ce groupe n’existe plus, ou le lien est incomplet.</p>
-    <div class="actions"><button class="btn" id="forget">Le retirer de ce téléphone</button></div>`;
+    <div class="actions"><button class="btn" id="forget">Le retirer de cet appareil</button></div>`;
   document.getElementById('forget').addEventListener('click', () => { local.forget(id); go('/'); });
 }
 
@@ -323,7 +323,7 @@ async function renderGroup(id) {
   if (missing) return missingView(id);
   if (!group) {
     app.innerHTML = `<header class="bar"><a class="icon-btn" href="#/" aria-label="Retour">${icon('back')}</a><h1 class="bar-title">Groupe</h1></header>
-      <p class="empty">${error && error.kind === 'offline' ? 'Pas de réseau, et ce groupe n’a encore jamais été ouvert sur ce téléphone.' : 'Le serveur ne répond pas. Réessayez dans un moment.'}</p>`;
+      <p class="empty">${error && error.kind === 'offline' ? 'Pas de réseau, et ce groupe n’a encore jamais été ouvert sur cet appareil.' : 'Le serveur ne répond pas. Réessayez dans un moment.'}</p>`;
     return;
   }
   const y = window.scrollY;
@@ -718,7 +718,7 @@ function drawMembers(group, offline) {
 
     <div class="actions stack-s">
       <button class="btn" id="refresh" type="button">${icon('refresh')}Actualiser maintenant</button>
-      <button class="btn" id="forget" type="button">Retirer de ce téléphone</button>
+      <button class="btn" id="forget" type="button">Retirer de cet appareil</button>
       <button class="btn danger" id="delete" type="button">Supprimer le groupe</button>
     </div>
     <p class="hint" id="members-msg" aria-live="polite"></p>`;
