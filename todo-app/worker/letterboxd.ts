@@ -32,6 +32,7 @@ import {
   parseRss,
   type GridItem,
   type MemberHit,
+  type RssEntry,
 } from './letterboxd-parse'
 
 export interface LetterboxdEnv {
@@ -52,6 +53,12 @@ const USER_AGENT = 'Mozilla/5.0 (compatible; cineclub-stats/1.0)'
 const WEEK_MS = 7 * 24 * 3600 * 1000
 const DAY_MS = 24 * 3600 * 1000
 const HOUR_MS = 3600 * 1000
+/** Le flux d'un membre (son journal récent) est relu au moins aussi souvent, sans les pages du profil. */
+const FEED_MAX_AGE_MS = 6 * HOUR_MS
+/** Le journal récent (écran « Séances ») est gardé ce temps-là, puis effacé par le ménage du jour. */
+const DIARY_KEEP_MS = 120 * DAY_MS
+/** Ce que la lecture d'un groupe en renvoie. */
+const DIARY_SENT_MS = 60 * DAY_MS
 /** Moyenne Letterboxd relue au plus une fois par mois. */
 const AVG_MAX_AGE_MS = 30 * DAY_MS
 /** Après un refus de Letterboxd, plus aucune page HTML pendant ce délai. */
@@ -296,10 +303,19 @@ export interface GroupData {
   ratings: Record<string, [string, number][]>
   /** pseudo → [clé du film, …] */
   watchlist: Record<string, string[]>
+  /**
+   * Le journal des 60 derniers jours, du plus récent au plus ancien :
+   * [pseudo, clé du film, jour vu « AAAA-MM-JJ » | null, publié (ms), note | null,
+   *  aimé 0/1, revu 0/1, critique | null, spoiler 0/1, affiche | null]
+   */
+  diary: DiaryRow[]
 }
 
+export type DiaryRow = [string, string, string | null, number, number | null, number, number, string | null, number, string | null]
+
 async function readGroup(db: D1Database, group: { id: string; name: string; updated_at: number }): Promise<GroupData> {
-  const [members, ratings, watchlist, films] = await db.batch([
+  const since = Date.now() - DIARY_SENT_MS
+  const [members, ratings, watchlist, films, diary] = await db.batch([
     db
       .prepare(
         `SELECT m.* FROM lb_group_members g JOIN lb_members m ON m.username = g.username
@@ -323,12 +339,20 @@ async function readGroup(db: D1Database, group: { id: string; name: string; upda
         `SELECT f.key, f.title, f.year, f.avg FROM lb_films f WHERE f.key IN (
            SELECT r.film FROM lb_ratings r JOIN lb_group_members g ON g.username = r.username WHERE g.group_id = ?1
            UNION SELECT w.film FROM lb_watchlist w JOIN lb_group_members g ON g.username = w.username WHERE g.group_id = ?1
+           UNION SELECT d.film FROM lb_diary d JOIN lb_group_members g ON g.username = d.username WHERE g.group_id = ?1 AND d.at >= ?2
            UNION SELECT j.value FROM lb_group_members g JOIN lb_members m ON m.username = g.username, json_each(m.favorites) j
              WHERE g.group_id = ?1 AND m.favorites IS NOT NULL)`,
       )
-      .bind(group.id),
+      .bind(group.id, since),
+    db
+      .prepare(
+        `SELECT d.username, d.film, d.watched, d.at, d.rating, d.liked, d.rewatch, d.review, d.spoiler, d.poster
+         FROM lb_diary d JOIN lb_group_members g ON g.username = d.username
+         WHERE g.group_id = ?1 AND d.at >= ?2 ORDER BY d.at DESC LIMIT 600`,
+      )
+      .bind(group.id, since),
   ])
-  const out: GroupData = { id: group.id, name: group.name, updatedAt: group.updated_at, members: [], films: {}, ratings: {}, watchlist: {} }
+  const out: GroupData = { id: group.id, name: group.name, updatedAt: group.updated_at, members: [], films: {}, ratings: {}, watchlist: {}, diary: [] }
   for (const row of members.results as unknown as MemberRow[]) {
     out.members.push({
       username: row.username,
@@ -348,6 +372,10 @@ async function readGroup(db: D1Database, group: { id: string; name: string; upda
   for (const w of watchlist.results as { username: string; film: string }[]) out.watchlist[w.username]?.push(w.film)
   for (const f of films.results as { key: string; title: string; year: number | null; avg: number | null }[]) {
     out.films[f.key] = [f.title, f.year, f.avg]
+  }
+  type D = { username: string; film: string; watched: string | null; at: number; rating: number | null; liked: number; rewatch: number; review: string | null; spoiler: number; poster: string | null }
+  for (const d of diary.results as D[]) {
+    out.diary.push([d.username, d.film, d.watched, d.at, d.rating, d.liked, d.rewatch, d.review, d.spoiler, d.poster])
   }
   return out
 }
@@ -486,7 +514,8 @@ function ratingStatement(db: D1Database, username: string, rows: { film: string;
        FROM json_each(?3) WHERE true
        ON CONFLICT (username, film) DO UPDATE SET
          rating = excluded.rating, source = excluded.source, updated_at = excluded.updated_at
-       WHERE excluded.updated_at >= lb_ratings.updated_at`,
+       WHERE excluded.updated_at >= lb_ratings.updated_at
+         AND (excluded.updated_at > lb_ratings.updated_at OR lb_ratings.rating IS NOT excluded.rating OR lb_ratings.source IS NOT excluded.source)`,
     )
     .bind(username, source, JSON.stringify(rows))
 }
@@ -523,7 +552,34 @@ async function storeFeed(db: D1Database, username: string, feed: FeedResult, now
   ]
   if (entries.length > 0) statements.push(filmStatement(db, entries.map((e) => ({ key: e.slug, title: e.title, year: e.year, tmdb: e.tmdb }))))
   if (rated.length > 0) statements.push(ratingStatement(db, username, rated, 'rss'))
+  const recent = feed.feed.entries.filter((e) => e.at >= now - DIARY_KEEP_MS)
+  if (recent.length > 0) statements.push(diaryStatement(db, username, recent))
   await db.batch(statements)
+}
+
+/** Les entrées récentes du journal : ajoutées, ou mises à jour si la personne les a modifiées. */
+function diaryStatement(db: D1Database, username: string, entries: RssEntry[]): D1PreparedStatement {
+  const rows = entries.map((e) => ({
+    id: e.id, film: e.slug, watched: e.watched, at: e.at, rating: e.rating,
+    liked: e.liked ? 1 : 0, rewatch: e.rewatch ? 1 : 0, review: e.review, spoiler: e.spoiler ? 1 : 0, poster: e.poster,
+  }))
+  return db
+    .prepare(
+      `INSERT INTO lb_diary (username, id, film, watched, at, rating, liked, rewatch, review, spoiler, poster)
+       SELECT ?1, json_extract(value, '$.id'), json_extract(value, '$.film'), json_extract(value, '$.watched'),
+              json_extract(value, '$.at'), json_extract(value, '$.rating'), json_extract(value, '$.liked'),
+              json_extract(value, '$.rewatch'), json_extract(value, '$.review'), json_extract(value, '$.spoiler'),
+              json_extract(value, '$.poster')
+       FROM json_each(?2) WHERE true
+       ON CONFLICT (username, id) DO UPDATE SET
+         watched = excluded.watched, rating = excluded.rating, liked = excluded.liked, rewatch = excluded.rewatch,
+         review = excluded.review, spoiler = excluded.spoiler, poster = excluded.poster
+       WHERE lb_diary.watched IS NOT excluded.watched OR lb_diary.rating IS NOT excluded.rating
+          OR lb_diary.liked IS NOT excluded.liked OR lb_diary.rewatch IS NOT excluded.rewatch
+          OR lb_diary.review IS NOT excluded.review OR lb_diary.spoiler IS NOT excluded.spoiler
+          OR lb_diary.poster IS NOT excluded.poster`,
+    )
+    .bind(username, JSON.stringify(rows))
 }
 
 /** Juste après l'ajout d'un membre ou une demande d'actualisation : son flux, tout de suite. */
@@ -870,12 +926,40 @@ export async function runLetterboxd(env: LetterboxdEnv, now: number): Promise<vo
         paused = true
       }
     }
+    if (budget.rss > 0) await refreshFeeds(db, budget, now)
     if (budget.short > 0) await resolveShortLinks(db, budget, now)
     if (!paused && budget.html > 0) {
       if ((await refreshAverages(db, budget, now)) === 'blocked') await pauseHtml(db, now)
     }
   } catch (error) {
     console.error('letterboxd cron failed', error)
+  }
+}
+
+/**
+ * Entre deux relectures complètes (une par semaine), le flux seul, toutes les
+ * 6 heures environ : c'est lui qui nourrit l'écran « Séances ». Une requête
+ * par membre, qui répond toujours ; lecture par l'index de rss_at.
+ */
+async function refreshFeeds(db: D1Database, budget: Budget, now: number): Promise<void> {
+  const due = await db
+    .prepare(
+      `SELECT username FROM lb_members WHERE rss_at < ?1 AND status = 'ok' AND crawl IS NULL
+         AND EXISTS (SELECT 1 FROM lb_group_members g WHERE g.username = lb_members.username)
+       ORDER BY rss_at LIMIT ?2`,
+    )
+    .bind(now - FEED_MAX_AGE_MS, budget.rss)
+    .all<{ username: string }>()
+  for (const { username } of due.results) {
+    if (budget.rss <= 0) return
+    budget.rss--
+    const feed = await fetchFeed(username)
+    if (feed.kind === 'error') {
+      // Letterboxd indisponible : on ne réessaie qu'au prochain créneau (rss_at avance quand même).
+      await db.prepare('UPDATE lb_members SET rss_at = ?2 WHERE username = ?1').bind(username, now - FEED_MAX_AGE_MS + HOUR_MS).run()
+      continue
+    }
+    await storeFeed(db, username, feed, now)
   }
 }
 
@@ -996,10 +1080,12 @@ async function dailyCleanup(db: D1Database, now: number): Promise<void> {
     db.prepare("INSERT INTO lb_meta (key, value) VALUES ('cleanup_at', ?1) ON CONFLICT (key) DO UPDATE SET value = excluded.value").bind(String(now)),
     db.prepare('DELETE FROM lb_ratings WHERE username NOT IN (SELECT username FROM lb_group_members)'),
     db.prepare('DELETE FROM lb_watchlist WHERE username NOT IN (SELECT username FROM lb_group_members)'),
+    db.prepare('DELETE FROM lb_diary WHERE username NOT IN (SELECT username FROM lb_group_members) OR at < ?1').bind(now - DIARY_KEEP_MS),
     db.prepare('DELETE FROM lb_members WHERE username NOT IN (SELECT username FROM lb_group_members)'),
     db.prepare(
       `DELETE FROM lb_films WHERE NOT EXISTS (SELECT 1 FROM lb_ratings r WHERE r.film = lb_films.key)
          AND NOT EXISTS (SELECT 1 FROM lb_watchlist w WHERE w.film = lb_films.key)
+         AND NOT EXISTS (SELECT 1 FROM lb_diary d WHERE d.film = lb_films.key)
          AND NOT EXISTS (SELECT 1 FROM lb_members m, json_each(m.favorites) j WHERE j.value = lb_films.key)`,
     ),
   ])
@@ -1053,6 +1139,7 @@ async function mergeFilm(db: D1Database, from: string, to: string): Promise<void
     db.prepare('DELETE FROM lb_ratings WHERE film = ?1').bind(from),
     db.prepare('UPDATE OR IGNORE lb_watchlist SET film = ?2 WHERE film = ?1').bind(from, to),
     db.prepare('DELETE FROM lb_watchlist WHERE film = ?1').bind(from),
+    db.prepare('UPDATE lb_diary SET film = ?2 WHERE film = ?1').bind(from, to),
     db.prepare('UPDATE lb_members SET favorites = replace(favorites, ?1, ?2) WHERE favorites LIKE ?3').bind(JSON.stringify(from), JSON.stringify(to), `%${from}%`),
     db.prepare('UPDATE lb_films SET boxd = COALESCE(boxd, (SELECT boxd FROM lb_films WHERE key = ?1)) WHERE key = ?2').bind(from, to),
     db.prepare('DELETE FROM lb_films WHERE key = ?1').bind(from),

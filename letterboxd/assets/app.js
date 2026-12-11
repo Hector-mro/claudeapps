@@ -1,16 +1,18 @@
 /* unboxd — l'interface.
  *
- * Quatre écrans, choisis par l'adresse (#…) :
+ * Cinq écrans, choisis par l'adresse (#…) :
  *   #/              les groupes de cet appareil
  *   #/nouveau       créer un groupe
- *   #/g/<id>        la feuille de statistiques d'un groupe
+ *   #/g/<id>        « Séances » : le journal récent du groupe
+ *   #/g/<id>/stats[/<page>]  les statistiques, une page par analyse, qu'on fait glisser
  *   #/g/<id>/membres  membres, import de l'export, partage, suppression
  *
  * Ouvrir le lien d'un groupe l'ajoute à cet appareil : c'est ainsi qu'on le partage.
  */
 import { API, api, ApiError, local } from './api.js';
-import { analyse, HALF_STARS } from './stats.js';
+import { analyse, prepare, HALF_STARS } from './stats.js';
 import { readExport } from './export.js';
+import { buildFeed, daysBetween } from './feed.js';
 
 const app = document.getElementById('app');
 const tip = document.getElementById('tip');
@@ -21,6 +23,8 @@ const fmt1 = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 1, maximumF
 const fmt2 = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fmtPct = new Intl.NumberFormat('fr-FR', { style: 'percent', maximumFractionDigits: 0 });
 const fmtDate = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'long' });
+const fmtDay = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+const fmtWeekday = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', timeZone: 'UTC' });
 
 const DASH = '—';
 const ok = (x) => typeof x === 'number' && Number.isFinite(x);
@@ -67,12 +71,14 @@ function route() {
   cleanup.forEach((fn) => fn());
   cleanup = [];
   hideTip();
+  document.body.classList.remove('fill');
   const hash = location.hash.replace(/^#\/?/, '');
   const parts = hash.split('/').filter(Boolean);
   window.scrollTo(0, 0);
   if (parts[0] === 'nouveau') return renderCreate();
   if (parts[0] === 'g' && /^[a-z0-9]{12}$/.test(parts[1] || '')) {
-    return parts[2] === 'membres' ? renderMembers(parts[1]) : renderGroup(parts[1]);
+    if (parts[2] === 'membres') return renderMembers(parts[1]);
+    return renderGroup(parts[1], parts[2] === 'stats' ? 'stats' : 'seances');
   }
   return renderHome();
 }
@@ -310,16 +316,23 @@ function loadingView(title) {
     <p class="hint center">Chargement…</p>`;
 }
 
-// ------------------------------------------------------------------ la feuille de statistiques
+// ------------------------------------------------------------------ un groupe : « Séances » et statistiques
 
-async function renderGroup(id) {
+/** L'écran d'un groupe affiché maintenant : 'seances', 'stats', 'membres' ou null. */
+function groupView(id) {
+  const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
+  if (parts[0] !== 'g' || parts[1] !== id) return null;
+  return parts[2] === 'membres' ? 'membres' : parts[2] === 'stats' ? 'stats' : 'seances';
+}
+
+async function renderGroup(id, view) {
   const known = local.groups().find((g) => g.id === id);
   const cached = local.cached(id);
-  if (cached) drawGroup(cached, { stale: true, refreshing: true });
+  if (cached) drawGroup(cached, view, { stale: true, refreshing: true });
   else loadingView(known ? known.name : 'Groupe');
 
   const { group, missing, stale, error } = await loadGroup(id);
-  if (!currentlyOn(`g/${id}`)) return;
+  if (groupView(id) !== view) return;
   if (missing) return missingView(id);
   if (!group) {
     app.innerHTML = `<header class="bar"><a class="icon-btn" href="#/" aria-label="Retour">${icon('back')}</a><h1 class="bar-title">Groupe</h1></header>
@@ -327,12 +340,12 @@ async function renderGroup(id) {
     return;
   }
   const y = window.scrollY;
-  drawGroup(group, { stale });
+  drawGroup(group, view, { stale });
   window.scrollTo(0, y);
 
   // Tant que des profils sont en cours de lecture, on revient voir de temps en temps.
   if (!stale && group.members.some((m) => m.syncing)) {
-    const t = setTimeout(() => { if (currentlyOn(`g/${id}`) && document.visibilityState === 'visible') renderGroup(id); }, 30000);
+    const t = setTimeout(() => { if (groupView(id) === view && document.visibilityState === 'visible') renderGroup(id, view); }, 30000);
     onLeave(() => clearTimeout(t));
   }
 }
@@ -348,29 +361,158 @@ function freshness(group) {
   return `Données du ${fmtDate.format(new Date(last))}, actualisées chaque semaine`;
 }
 
-const SECTIONS = [
-  ['profils', 'Profils'],
-  ['paires', 'Paires'],
-  ['public', 'Face au public'],
-  ['favoris', 'Favoris'],
-  ['severite', 'Sévérité'],
-  ['epoques', 'Époques'],
-  ['envies', 'Envies'],
-];
-
-function drawGroup(group, { stale = false, refreshing = false } = {}) {
-  const a = analyse(group);
-  const partial = group.members.filter((m) => m.status === 'ok' && m.profile !== 'ok' && !m.importedAt);
-  const syncing = group.members.some((m) => m.syncing);
-  const s = a.summary;
-
-  app.innerHTML = `
+function groupHead(group, view) {
+  return `
     <header class="bar">
       <a class="icon-btn" href="#/" aria-label="Tous les groupes">${icon('back')}</a>
       <h1 class="bar-title">${esc(group.name)}</h1>
       <a class="icon-btn" href="#/g/${group.id}/membres" aria-label="Membres et partage">${icon('people')}</a>
     </header>
+    <nav class="seg" aria-label="Affichage">
+      <a href="#/g/${group.id}" ${view === 'seances' ? 'aria-current="page"' : ''}>Séances</a>
+      <a href="#/g/${group.id}/stats" ${view === 'stats' ? 'aria-current="page"' : ''}>Statistiques</a>
+    </nav>`;
+}
 
+function drawGroup(group, view, opts) {
+  if (view === 'stats') drawStats(group, opts);
+  else drawSeances(group, opts);
+}
+
+// ------------------------------------------------------------------ « Séances »
+
+const STARS = (r) => '★'.repeat(Math.floor(r)) + (r % 1 ? '½' : '');
+
+function dayLabel(d) {
+  if (d.ago === 0) return 'Aujourd’hui';
+  if (d.ago === 1) return 'Hier';
+  const [y, m, day] = d.day.split('-').map(Number);
+  const date = new Date(Date.UTC(y, m - 1, day));
+  return (d.ago < 7 ? fmtWeekday : fmtDay).format(date).replace(/^./, (c) => c.toUpperCase());
+}
+
+function filmLink(film) {
+  const inner = filmLabel(film);
+  return film.key.startsWith('boxd:') ? inner : `<a class="film-a" href="https://letterboxd.com/film/${esc(film.key)}/" target="_blank" rel="noopener">${inner}</a>`;
+}
+
+function ratingText(r) {
+  return r === null ? 'sans note' : `${n1(r)} ★`;
+}
+
+function factHtml(f, today) {
+  switch (f.kind) {
+    case 'summary':
+      return `<li class="fact"><span class="fact-k">${f.films}</span><span>${f.films > 1 ? 'films vus' : 'film vu'} par ${plural(f.people, 'membre', 'membres')}${f.mean !== null ? `, ${n1(f.mean)} ★ en moyenne` : ''}.${f.top ? ` ${esc(f.top.name)} mène avec ${f.top.n} films.` : ''}</span></li>`;
+    case 'shared':
+      return `<li class="fact"><span class="fact-k" aria-hidden="true">⇄</span><span><b>${esc(joinNames(f.who.map((w) => w.name)))}</b> ont ${f.who.length === 2 ? 'tous deux' : 'tous'} vu ${filmLabel(f.film)}${f.daysApart <= 7 ? (f.daysApart === 0 ? ', le même jour' : ` à ${plural(f.daysApart, 'jour', 'jours')} d’écart`) : ''} : ${f.who.map((w) => `${esc(w.name)} ${ratingText(w.rating)}`).join(', ')}.</span></li>`;
+    case 'best':
+      return `<li class="fact"><span class="fact-k" aria-hidden="true">♥</span><span>Coup de cœur : <b>${esc(f.entry.person.name)}</b> met ${n1(f.entry.rating)} ★ à ${filmLabel(f.entry.film)}.</span></li>`;
+    case 'clash':
+      return `<li class="fact"><span class="fact-k" aria-hidden="true">≠</span><span>Désaccord : ${filmLabel(f.entry.film)}, ${n1(f.entry.rating)} ★ pour <b>${esc(f.entry.person.name)}</b>, ${n1(f.other.rating)} ★ pour <b>${esc(f.other.name)}</b>.</span></li>`;
+    case 'marathon': {
+      const ago = daysBetween(f.day, today);
+      return `<li class="fact"><span class="fact-k">${f.n}</span><span>Marathon : <b>${esc(f.name)}</b> a enchaîné ${f.n} films ${ago === 0 ? 'aujourd’hui' : ago === 1 ? 'hier' : dayLabel({ day: f.day, ago }).toLowerCase()}.</span></li>`;
+    }
+    case 'streak':
+      return `<li class="fact"><span class="fact-k">${f.n}</span><span><b>${esc(f.name)}</b> a vu au moins un film ${f.n} jours d’affilée.</span></li>`;
+    default:
+      return '';
+  }
+}
+
+function entryHtml(e) {
+  const n = e.notes;
+  const tags = [];
+  if (n.first) tags.push('<li class="tag">Premier du groupe à le voir</li>');
+  if (n.ownWish) tags.push('<li class="tag">Enfin : il était dans ses envies</li>');
+  if (n.wanted.length) tags.push(`<li class="tag">Dans les envies de ${esc(joinNames(n.wanted))}</li>`);
+  if (n.vsPublic !== null) tags.push(`<li class="tag ${n.vsPublic > 0 ? 'warm-t' : 'cool-t'}">${signed(n.vsPublic, fmt1)} ★ face à Letterboxd</li>`);
+  const others = n.others.length
+    ? `<p class="entry-others">${n.others.map((o) => `<span class="${n.clash && n.clash.name === o.name ? 'clash' : ''}">${esc(o.name)} ${n1(o.rating)} ★</span>`).join(' · ')}</p>` : '';
+  const review = e.review
+    ? (e.spoiler
+      ? `<details class="entry-review"><summary>Critique (contient des spoilers)</summary><p>${esc(e.review)}</p></details>`
+      : `<p class="entry-review">${esc(e.review)}</p>`)
+    : '';
+  return `<li class="entry${n.favorite ? ' fav-entry' : ''}">
+    ${e.poster ? `<img class="poster" src="${esc(e.poster)}" alt="" width="46" height="69" loading="lazy" decoding="async" onerror="this.removeAttribute('src');this.className='poster none'">` : '<span class="poster none" aria-hidden="true"></span>'}
+    <div class="entry-main">
+      <p class="entry-who"><b>${esc(e.person.name)}</b> <span class="dim">${e.rewatch ? 'a revu' : 'a vu'}</span></p>
+      <p class="entry-film">${filmLink(e.film)}</p>
+      <p class="entry-rating">${e.rating !== null ? `<span class="stars" aria-label="${n1(e.rating)} étoiles">${STARS(e.rating)}</span>` : '<span class="dim">sans note</span>'}${e.liked ? '<span class="heart" aria-label="aimé">♥</span>' : ''}${e.rewatch ? '<span class="dim small-i" aria-hidden="true">↻</span>' : ''}</p>
+      ${review}
+      ${others}
+      ${tags.length ? `<ul class="tags">${tags.join('')}</ul>` : ''}
+    </div>
+  </li>`;
+}
+
+function drawSeances(group, { stale = false, refreshing = false } = {}) {
+  document.body.classList.remove('fill');
+  const data = prepare(group);
+  const feed = buildFeed(group, data);
+  const feeds = group.members.map((m) => m.rssAt || 0).filter(Boolean);
+  const lastRead = feeds.length ? Math.max(...feeds) : 0;
+  let body;
+  if (feed === null) {
+    body = '<p class="empty">Le fil des séances arrive avec la prochaine mise à jour du serveur. Les statistiques restent disponibles.</p>';
+  } else if (feed.total === 0) {
+    body = `<p class="empty">Aucune séance dans le journal récent du groupe. ${group.members.some((m) => m.syncing) ? 'Les profils sont en cours de lecture : revenez dans quelques minutes.' : 'Les films vus et ajoutés au journal Letterboxd apparaîtront ici.'}</p>`;
+  } else {
+    const facts = feed.facts.map((f) => factHtml(f, feed.today)).join('');
+    body = `
+      ${facts ? `<section class="week"><h2>Cette semaine</h2><ul class="facts">${facts}</ul></section>` : ''}
+      ${feed.older ? '<p class="hint">Peu de séances ce mois-ci : voici les dernières du journal.</p>' : ''}
+      ${feed.days.map((d) => `
+        <section class="day">
+          <h3 class="day-h">${dayLabel(d)}</h3>
+          <ul class="entries">${d.entries.map(entryHtml).join('')}</ul>
+        </section>`).join('')}
+      ${feed.quiet.length ? `<p class="hint quiet">Pas de séance depuis trois semaines : ${esc(joinNames(feed.quiet.map((q) => q.name)))}.</p>` : ''}`;
+  }
+  app.innerHTML = `
+    ${groupHead(group, 'seances')}
+    <p class="meta">${stale ? (refreshing ? 'Mise à jour…' : 'Hors ligne : dernière version reçue.') : lastRead ? `Journaux relus ${relative(lastRead)}, puis toutes les 6 heures environ.` : 'Lecture des journaux en cours…'}</p>
+    ${body}`;
+}
+
+const fmtRel = new Intl.RelativeTimeFormat('fr-FR', { numeric: 'auto' });
+function relative(ms) {
+  const min = Math.round((Date.now() - ms) / 60000);
+  if (min < 1) return 'à l’instant';
+  if (min < 60) return fmtRel.format(-min, 'minute');
+  const h = Math.round(min / 60);
+  if (h < 24) return fmtRel.format(-h, 'hour');
+  return `le ${fmtDate.format(new Date(ms))}`;
+}
+
+// ------------------------------------------------------------------ statistiques : une page par analyse
+
+const SECTIONS = [
+  ['profils', 'Profils'],
+  ['paires', 'Paires'],
+  ['public', 'Public'],
+  ['favoris', 'Favoris'],
+  ['severite', 'Sévérité'],
+  ['epoques', 'Époques'],
+  ['envies', 'Envies'],
+  ['precautions', 'Précautions'],
+];
+
+function drawStats(group, { stale = false, refreshing = false } = {}) {
+  const a = analyse(group);
+  const partial = group.members.filter((m) => m.status === 'ok' && m.profile !== 'ok' && !m.importedAt);
+  const syncing = group.members.some((m) => m.syncing);
+  const s = a.summary;
+
+  // La page ouverte (dans l'adresse) et sa position, pour la retrouver après une mise à jour.
+  const want = location.hash.split('/')[4] || '';
+  const previous = app.querySelector('.pager');
+  let index = Math.max(0, SECTIONS.findIndex(([id]) => id === want));
+  const keepTop = previous ? previous.children[index]?.scrollTop || 0 : 0;
+
+  const intro = `
     <p class="intro">
       ${plural(s.people.length, 'personne', 'personnes')} (${esc(joinNames(s.people))}),
       ${plural(s.ratings, 'note', 'notes')} et ${plural(s.films, 'film distinct', 'films distincts')}.
@@ -379,32 +521,100 @@ function drawGroup(group, { stale = false, refreshing = false } = {}) {
     ${partial.length ? `
       <p class="notice">Pour ${esc(joinNames(partial.map((m) => a.data.people.find((p) => p.username === m.username)?.name || m.username)))},
       seuls les 50 derniers visionnages sont lus pour l’instant.
-      Pour tout l’historique, lancez <a href="#/g/${group.id}/membres">« Collecter »</a> depuis letterboxd.com sur un ordinateur.</p>` : ''}
+      Pour tout l’historique, lancez <a href="#/g/${group.id}/membres">« Collecter »</a> depuis letterboxd.com sur un ordinateur.</p>` : ''}`;
 
-    <nav class="toc" aria-label="Sections">${SECTIONS.map(([id, label]) => `<a href="#${id}" data-section="${id}">${label}</a>`).join('')}</nav>
+  document.body.classList.add('fill');
+  if (s.ratings === 0) {
+    app.innerHTML = `${groupHead(group, 'stats')}<div class="solo">${intro}<p class="empty">Aucune note pour l’instant. ${syncing ? 'Les profils sont en cours de lecture : revenez dans quelques minutes.' : ''}</p></div>`;
+    return;
+  }
 
-    ${s.ratings === 0 ? `<p class="empty">Aucune note pour l’instant. ${syncing ? 'Les profils sont en cours de lecture : revenez dans quelques minutes.' : ''}</p>` : `
-      ${sectionProfiles(a)}
-      ${sectionPairs(a)}
-      ${sectionPublic(a)}
-      ${sectionFavorites(a)}
-      ${sectionSeverity(a)}
-      ${sectionDecades(a)}
-      ${sectionWatchlists(a)}
-      ${sectionCaveats()}`}
-  `;
-  // Le sommaire fait défiler sans changer l'adresse (qui porte l'écran).
-  app.querySelector('.toc').addEventListener('click', (e) => {
-    const link = e.target.closest('[data-section]');
-    if (!link) return;
+  const panels = [
+    intro + sectionProfiles(a),
+    sectionPairs(a),
+    sectionPublic(a),
+    sectionFavorites(a),
+    sectionSeverity(a),
+    sectionDecades(a),
+    sectionWatchlists(a),
+    sectionCaveats(),
+  ];
+  app.innerHTML = `
+    ${groupHead(group, 'stats')}
+    <div class="tabs" role="tablist" aria-label="Analyses">
+      ${SECTIONS.map(([id, label], i) => `<button type="button" role="tab" id="t-${id}" aria-controls="p-${id}" aria-selected="${i === index}" tabindex="${i === index ? 0 : -1}">${label}</button>`).join('')}
+    </div>
+    <div class="pager">
+      ${SECTIONS.map(([id], i) => `<section class="panel" role="tabpanel" id="p-${id}" aria-labelledby="t-${id}">${panels[i]}</section>`).join('')}
+    </div>`;
+
+  const pager = app.querySelector('.pager');
+  const strip = app.querySelector('.tabs');
+  const tabs = [...strip.children];
+
+  function select(i, { focus = false, smoothTab = true } = {}) {
+    index = i;
+    tabs.forEach((t, k) => {
+      const on = k === i;
+      t.setAttribute('aria-selected', on);
+      t.tabIndex = on ? 0 : -1;
+    });
+    const tab = tabs[i];
+    const left = tab.offsetLeft - (strip.clientWidth - tab.offsetWidth) / 2;
+    strip.scrollTo({ left, behavior: smoothTab ? 'smooth' : 'auto' });
+    if (focus) tab.focus({ preventScroll: true });
+    // L'adresse garde la page ouverte, sans créer d'entrée d'historique ni relancer le routeur.
+    history.replaceState(null, '', `#/g/${group.id}/stats/${SECTIONS[i][0]}`);
+  }
+
+  function go(i, smooth = true) {
+    pager.scrollTo({ left: i * pager.clientWidth, behavior: smooth ? 'smooth' : 'auto' });
+  }
+
+  // Position de départ, sans animation.
+  pager.scrollLeft = index * pager.clientWidth;
+  pager.children[index].scrollTop = keepTop;
+  select(index, { smoothTab: false });
+
+  // Le défilement natif (scroll-snap) fait le glissement ; on ne fait que suivre la page visible.
+  let frame = 0;
+  const onScroll = () => {
+    hideTip();
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      const i = Math.round(pager.scrollLeft / pager.clientWidth);
+      if (i !== index && i >= 0 && i < SECTIONS.length) select(i);
+    });
+  };
+  pager.addEventListener('scroll', onScroll, { passive: true });
+  strip.addEventListener('click', (e) => {
+    const t = e.target.closest('[role="tab"]');
+    if (!t) return;
+    const i = tabs.indexOf(t);
+    const far = Math.abs(i - index) > 1;
+    select(i);
+    go(i, !far && !matchMedia('(prefers-reduced-motion: reduce)').matches);
+  });
+  strip.addEventListener('keydown', (e) => {
+    const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step) return;
     e.preventDefault();
-    const target = document.getElementById(`s-${link.dataset.section}`);
-    if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const i = Math.min(SECTIONS.length - 1, Math.max(0, index + step));
+    select(i, { focus: true });
+    go(i);
+  });
+  // Rotation de l'écran : rester sur la même page.
+  const onResize = () => go(index, false);
+  window.addEventListener('resize', onResize);
+  onLeave(() => {
+    window.removeEventListener('resize', onResize);
+    if (frame) cancelAnimationFrame(frame);
   });
 }
 
 function section(id, title, body) {
-  return `<section class="sec" id="s-${id}"><h2>${title}</h2>${body}</section>`;
+  return `<h2>${title}</h2>${body}`;
 }
 
 function table(head, rows, { cls = '' } = {}) {

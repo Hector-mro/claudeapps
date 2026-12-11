@@ -173,7 +173,7 @@ npm run worker:deploy
 ```
 
 Le même Worker sert aussi **unboxd** (`../letterboxd/`, voir
-`worker/letterboxd.ts`) : les migrations `0004_letterboxd.sql` et `0005_letterboxd_index.sql` et le second
+`worker/letterboxd.ts`) : les migrations `0004_letterboxd.sql`, `0005_letterboxd_index.sql` et `0006_letterboxd_diary.sql` (l'écran « Séances ») et le second
 déclencheur cron (`2-57/5 * * * *`) arrivent avec `npm run db:migrate:remote`
 puis `npm run worker:deploy` (et `npx wrangler triggers deploy` si le
 nouveau déclencheur ne part pas).

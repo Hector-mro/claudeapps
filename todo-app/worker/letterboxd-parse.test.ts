@@ -38,6 +38,32 @@ describe('parseRss', () => {
   })
 })
 
+describe('parseRss diary fields', () => {
+  const item = (inner: string) => `<rss><channel><title>Letterboxd - Léa</title><item>${inner}</item></channel></rss>`
+  it('reads the watched day, like, rewatch, review and a small poster', () => {
+    const feed = parseRss(item(`<title>Heat, 1995 - ★★★★½</title><link>https://letterboxd.com/lea/film/heat/</link>
+      <guid isPermaLink="false">letterboxd-review-123</guid><pubDate>Tue, 08 Dec 2026 21:00:00 +0100</pubDate>
+      <letterboxd:watchedDate>2026-12-08</letterboxd:watchedDate><letterboxd:rewatch>Yes</letterboxd:rewatch>
+      <letterboxd:filmTitle>Heat</letterboxd:filmTitle><letterboxd:filmYear>1995</letterboxd:filmYear>
+      <letterboxd:memberRating>4.5</letterboxd:memberRating><letterboxd:memberLike>Yes</letterboxd:memberLike>
+      <description><![CDATA[ <p><img src="https://a.ltrbxd.com/resized/film-poster/5/1/heat-0-600-0-900-crop.jpg?v=1"/></p> <p>La fusillade.</p> <p>Et le café &amp; De Niro.</p> ]]></description>`))
+    expect(feed.entries[0]).toMatchObject({
+      id: 'letterboxd-review-123', watched: '2026-12-08', rewatch: true, liked: true, spoiler: false,
+      review: 'La fusillade. Et le café & De Niro.',
+      poster: 'https://a.ltrbxd.com/resized/film-poster/5/1/heat-0-150-0-225-crop.jpg?v=1',
+    })
+  })
+
+  it('has no review for a plain diary entry, and flags spoilers', () => {
+    const watch = parseRss(item(`<link>https://letterboxd.com/lea/film/up/</link><guid>letterboxd-watch-9</guid>
+      <letterboxd:filmTitle>Up</letterboxd:filmTitle><description><![CDATA[<p>Watched on Monday December 7, 2026.</p>]]></description>`)).entries[0]
+    expect(watch).toMatchObject({ review: null, liked: false, rewatch: false, watched: null, poster: null })
+    const spoiler = parseRss(item(`<link>https://letterboxd.com/lea/film/up/</link><guid>letterboxd-review-10</guid>
+      <letterboxd:filmTitle>Up</letterboxd:filmTitle><description><![CDATA[<p><em>This review may contain spoilers.</em></p><p>Il meurt.</p>]]></description>`)).entries[0]
+    expect(spoiler).toMatchObject({ review: 'Il meurt.', spoiler: true })
+  })
+})
+
 describe('parseGrid', () => {
   it('reads the classic poster markup with half-star ratings', () => {
     const html = `<ul class="poster-list">
