@@ -23,7 +23,7 @@ export interface RssEntry {
   watched: string | null
   rewatch: boolean
   liked: boolean
-  /** Le texte de la critique, raccourci ; null sans critique. */
+  /** Le texte de la critique (jusqu'à 6 000 caractères) ; null sans critique. */
   review: string | null
   spoiler: boolean
   /** L'affiche, en petit (a.ltrbxd.com) ; null si absente. */
@@ -53,6 +53,10 @@ export interface FilmPage {
   title: string | null
   year: number | null
   avg: number | null
+  /** Pays de production, noms anglais de Letterboxd dans son ordre ([] si la page n'en donne pas). */
+  countries: string[]
+  /** Langue principale (« English »), ou null. */
+  language: string | null
 }
 
 export interface MemberHit {
@@ -152,7 +156,8 @@ export function parseRss(xml: string): RssFeed {
   return { displayName, entries }
 }
 
-const REVIEW_MAX = 400
+/** Assez pour une critique entière ; au-delà, coupée (D1 garde le reste inutilement). */
+const REVIEW_MAX = 6000
 
 /** Le texte de la critique dans la description du flux : sans l'affiche, la mention « Watched on … » ni l'avertissement. */
 export function reviewText(description: string): string | null {
@@ -161,7 +166,8 @@ export function reviewText(description: string): string | null {
     .split(/<\/p>|<br\s*\/?>/i)
     .map((p) => p.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim())
     .filter((p) => p && !/^(Re)?watched on /i.test(p) && !/^This review may contain spoilers\.?$/i.test(p))
-  const text = paragraphs.join(' ').trim()
+  // Les paragraphes restent séparés : l'application les affiche tels quels (white-space: pre-line).
+  const text = paragraphs.join('\n\n').trim()
   if (!text) return null
   return text.length > REVIEW_MAX ? `${text.slice(0, REVIEW_MAX - 1).replace(/\s+\S*$/, '')}…` : text
 }
@@ -254,7 +260,26 @@ export function parseFilmPage(html: string): FilmPage {
   const ld = html.match(/"ratingValue"\s*:\s*([\d.]+)/)
   const raw = meta ? Number(meta[1]) : ld ? Number(ld[1]) : NaN
   if (Number.isFinite(raw) && raw > 0 && raw <= 5) avg = Math.round(raw * 100) / 100
-  return { title: named.title, year: named.year, avg }
+  const countries = detailLinks(html, 'Countries|Country', 'country').slice(0, 6)
+  const language = detailLinks(html, 'Primary Language|Language', 'language')[0] ?? firstLink(html, 'language')
+  return { title: named.title, year: named.year, avg, countries, language }
+}
+
+/** Les liens `/films/<kind>/…` de la rubrique `heading` de l'onglet « Details » d'une page de film. */
+function detailLinks(html: string, heading: string, kind: string): string[] {
+  const m = html.match(new RegExp(`<h3>\\s*<span>\\s*(?:${heading})\\s*</span>\\s*</h3>\\s*<div[^>]*>([\\s\\S]*?)</div>`))
+  if (!m) return []
+  const out: string[] = []
+  for (const a of m[1].matchAll(new RegExp(`<a[^>]*href="/films/${kind}/[a-z0-9-]+/"[^>]*>([^<]{1,60})</a>`, 'g'))) {
+    const name = decodeEntities(a[1]).trim()
+    if (name && !out.includes(name)) out.push(name)
+  }
+  return out
+}
+
+function firstLink(html: string, kind: string): string | null {
+  const a = html.match(new RegExp(`<a[^>]*href="/films/${kind}/[a-z0-9-]+/"[^>]*>([^<]{1,60})</a>`))
+  return a ? decodeEntities(a[1]).trim() || null : null
 }
 
 /** Les résultats de `/s/search/members/<q>/`. */

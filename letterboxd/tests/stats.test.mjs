@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  analyse, median, mixedModel, pairs, prepare, ranks, sd, shortName, spearman, versusPublic, wilcoxon, decades, favorites, watchlists,
+  analyse, median, mixedModel, pairs, prepare, ranks, sd, memberName, sameRatings, origins, spearman, versusPublic, wilcoxon, decades, favorites, watchlists,
 } from '../assets/stats.js';
 
 const close = (a, b, eps = 1e-3) => assert.ok(Math.abs(a - b) < eps, `${a} ≉ ${b}`);
@@ -32,10 +32,47 @@ test('wilcoxon matches R’s normal approximation with continuity correction', (
   assert.ok(Number.isNaN(wilcoxon([1, 2])));
 });
 
-test('short names use first names unless two people share one', () => {
-  const all = [{ username: 'a', displayName: 'Max Durand' }, { username: 'b', displayName: 'Maxime Roy' }, { username: 'c', displayName: 'Max Lin' }];
-  assert.equal(shortName(all[1], all), 'Maxime');
-  assert.equal(shortName(all[0], all), 'Max Durand');
+test('names: the group’s alias, else the full Letterboxd name, else the username', () => {
+  assert.equal(memberName({ username: 'laroche', displayName: 'La Roche' }), 'La Roche');
+  assert.equal(memberName({ username: 'laroche', displayName: 'La Roche', alias: 'Paul' }), 'Paul');
+  assert.equal(memberName({ username: 'tom_92', displayName: null }), 'tom_92');
+});
+
+test('same ratings, pair by pair and for the whole group, best Letterboxd averages first', () => {
+  const g = group(
+    [
+      { u: 'a', name: 'Ann', r: { f1: 4, f2: 3, f3: 5, f4: 2 } },
+      { u: 'b', name: 'Bob', r: { f1: 4, f2: 3.5, f3: 5, f4: 2 } },
+      { u: 'c', name: 'Cid', r: { f1: 4, f3: 4 } },
+    ],
+    { f1: ['Un', 2001, 3.1], f2: ['Deux', 2002, 4.0], f3: ['Trois', 2003, 4.4], f4: ['Quatre', 2004, null] },
+  );
+  const s = sameRatings(prepare(g), 2);
+  const ab = s.pairs.find((p) => p.a === 'Ann' && p.b === 'Bob');
+  assert.deepEqual([ab.n, ab.same], [4, 3]);
+  assert.deepEqual(ab.films.map((f) => f.film.title), ['Trois', 'Un']);
+  assert.equal(s.pairs[0], ab);
+  assert.deepEqual([s.all.n, s.all.same, s.all.films[0].film.title], [2, 1, 'Un']);
+});
+
+test('countries and languages: first country, top rows and the rest', () => {
+  const g = group(
+    [{ u: 'a', name: 'Ann', r: { f1: 4, f2: 3, f3: 5, f4: 2 } }, { u: 'b', name: 'Bob', r: { f1: 4 } }],
+    {
+      f1: ['Un', 2001, 3.1, ['France', 'Germany'], 'French'],
+      f2: ['Deux', 2002, 4.0, ['USA'], 'English'],
+      f3: ['Trois', 2003, 4.4, ['South Korea'], 'Korean'],
+      f4: ['Quatre', 2004, null, null, null],
+    },
+  );
+  const o = origins(prepare(g), 1);
+  close(o.coverage, 4 / 5);
+  assert.deepEqual(o.countries.rows, ['France', null]);
+  const ann = o.countries.people[0];
+  assert.equal(ann.total, 3);
+  close(ann.cells[0].share, 1 / 3);
+  close(ann.cells[1].share, 2 / 3);
+  assert.equal(o.countries.people[1].cells[0].share, 1);
 });
 
 const films = {

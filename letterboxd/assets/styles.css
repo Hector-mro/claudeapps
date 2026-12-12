@@ -36,6 +36,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html { -webkit-text-size-adjust: 100%; }
 body {
   margin: 0;
@@ -235,7 +236,11 @@ body.fill .seg { flex: none; }
 .stars { color: var(--accent); letter-spacing: 0.04em; }
 .heart { color: var(--warm); }
 .small-i { font-size: 0.9rem; }
-.entry-review { margin-top: 6px !important; color: var(--text-2); font-size: 0.9rem; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.entry-review { margin-top: 6px !important; color: var(--text-2); font-size: 0.9rem; line-height: 1.45; white-space: pre-line; display: -webkit-box; -webkit-line-clamp: 4; line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.entry-review.clamped { cursor: pointer; }
+.entry-review.clamped:hover { color: var(--text); }
+.entry-review.open { display: block; -webkit-line-clamp: unset; line-clamp: none; overflow: visible; }
+details.entry-review p { white-space: pre-line; }
 details.entry-review { display: block; }
 details.entry-review summary { cursor: pointer; color: var(--text-3); font-size: 0.85rem; }
 details.entry-review p { margin-top: 4px !important; }
@@ -468,3 +473,24 @@ input[type='search']::-webkit-search-cancel-button { filter: grayscale(1) bright
 .severity tbody th small { white-space: nowrap; }
 .severity .ci-cell { width: 35%; min-width: 80px; }
 td small.sub { display: block; color: var(--text-3); font-size: 0.78rem; }
+
+/* ---------------------------------------------------------------- tableaux compacts
+ * La première colonne (noms) passe à la ligne plutôt que de pousser les
+ * chiffres hors de l'écran ; une paire s'écrit sur deux lignes. */
+tbody th { white-space: normal; overflow-wrap: anywhere; min-width: 5.5em; max-width: 11em; }
+.pn { display: block; }
+.pn + .pn { margin-top: 1px; }
+.heatmap thead th { min-width: 3.6em; max-width: 6em; overflow-wrap: anywhere; text-align: center; }
+.heatmap.shares td { font-size: 0.82rem; min-width: 3.4em; }
+
+/* mêmes notes */
+.list.compact > li { padding: 4px 0; }
+.list.compact > li + li { border-top: 0; }
+.list > li > .list.compact { margin-top: 4px; padding-left: 10px; border-left: 2px solid var(--line-soft); }
+
+/* renommer un membre */
+.name-btn { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.name-btn .ic { width: 15px; height: 15px; color: var(--text-3); }
+.name-btn:hover .ic { color: var(--text); }
+.rename { display: flex; gap: 6px; margin: 0 0 4px; }
+.rename input { min-height: 36px; padding: 6px 10px; }

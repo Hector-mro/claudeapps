@@ -65,7 +65,7 @@ export const local = {
     list.unshift({
       id: group.id,
       name: group.name,
-      members: group.members.map((m) => m.displayName || m.username),
+      members: group.members.map((m) => (m.alias || m.displayName || m.username).trim()),
       openedAt: Date.now(),
     });
     write(GROUPS_KEY, list.slice(0, 50));

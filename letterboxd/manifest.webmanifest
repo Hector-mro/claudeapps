@@ -1,6 +1,6 @@
 {
-  "name": "unboxd — statistiques Letterboxd entre amis",
-  "short_name": "unboxd",
+  "name": "Unboxd — statistiques Letterboxd entre amis",
+  "short_name": "Unboxd",
   "description": "Vos notes Letterboxd comparées entre amis : qui est sévère, qui a les mêmes goûts, quoi voir ensemble.",
   "lang": "fr",
   "start_url": "./index.html",
