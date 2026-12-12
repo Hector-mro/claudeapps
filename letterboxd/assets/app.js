@@ -536,7 +536,6 @@ const SECTIONS = [
   ['epoques', 'Époques'],
   ['pays', 'Pays'],
   ['envies', 'Envies'],
-  ['precautions', 'Précautions'],
 ];
 
 function drawStats(group, { stale = false, refreshing = false } = {}) {
@@ -578,7 +577,6 @@ function drawStats(group, { stale = false, refreshing = false } = {}) {
     sectionDecades(a),
     sectionOrigins(a),
     sectionWatchlists(a),
-    sectionCaveats(),
   ];
   app.innerHTML = `
     ${groupHead(group, 'stats')}
@@ -690,8 +688,7 @@ function sectionProfiles(a) {
     <figure class="hist-fig"><figcaption>${esc(p.name)}</figcaption>${histogram(p)}</figure>`).join('');
   return section('profils', 'Profils de notation', `
     ${table(['', 'Notes', 'Moy.', 'Méd.', 'Écart-type', '4★ et +'], rows)}
-    <div class="hists" aria-label="Répartition des notes, de ½ à 5 étoiles">${hists}</div>
-    <p class="note">Ces moyennes ne disent pas qui est sévère : chacun a vu des films différents. « Face au public » et « Sévérité » corrigent ce biais. En gris : moins de 30 notes, résultats indicatifs.</p>`);
+    <div class="hists" aria-label="Répartition des notes, de ½ à 5 étoiles">${hists}</div>`);
 }
 
 // 2 ------------------------------------------------------------------
@@ -908,16 +905,6 @@ function sectionWatchlists(a) {
     ${similar.length ? `<h3>Qui a les mêmes envies ?</h3>${table(['', 'Films en commun', 'Proximité'], similar)}
       <p class="note">La proximité est la part des films en commun parmi tous les films des deux listes (indice de Jaccard).</p>` : ''}
     ${prio ? `<h3>À voir en priorité</h3><p class="lede-s">Les films de sa liste que les autres ont le mieux notés.</p><ul class="list">${prio}</ul>` : ''}`);
-}
-
-function sectionCaveats() {
-  return section('precautions', 'Précautions', `
-    <ul class="plain">
-      <li>Avec moins d’une trentaine de notes, ou moins de 10 films en commun, les résultats d’une personne ou d’une paire sont indicatifs.</li>
-      <li>Les notes sont des demi-étoiles : médianes, corrélation de Spearman et test de Wilcoxon sont plus robustes que les moyennes et le test t.</li>
-      <li>La moyenne Letterboxd inclut votre propre note ; l’effet est négligeable sauf pour les films très peu notés.</li>
-      <li>Sans l’historique complet (« Collecter » ou export), seuls les 50 derniers visionnages d’une personne comptent.</li>
-    </ul>`);
 }
 
 // ------------------------------------------------------------------ membres, import, partage
