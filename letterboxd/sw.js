@@ -6,7 +6,7 @@
  * cache sert de repli hors ligne. Les icônes, elles, ne changent pratiquement
  * jamais : cache d'abord, mise à jour en arrière-plan.
  */
-var CACHE = 'cineclub-v4';
+var CACHE = 'cineclub-v5';
 var ASSETS = [
   './',
   './index.html',

@@ -121,6 +121,26 @@ function cleanName(value: unknown): string | null {
   return name.length >= 1 && name.length <= MAX_NAME ? name : null
 }
 
+/** `{ pseudo: "Nom" | null }` → [[pseudo, nom | null]] pour les membres du groupe ; null si mal formé. */
+export function parseAliases(value: unknown, members: string[]): [string, string | null][] | null {
+  if (value === undefined) return []
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
+  const out: [string, string | null][] = []
+  for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
+    const u = normalizeUsername(key)
+    if (!u || !members.includes(u)) return null
+    if (raw === null || raw === '') {
+      out.push([u, null])
+      continue
+    }
+    if (typeof raw !== 'string') return null
+    const alias = raw.replace(/\s+/g, ' ').trim()
+    if (alias.length > 40) return null
+    out.push([u, alias || null])
+  }
+  return out.length <= MAX_MEMBERS ? out : null
+}
+
 function usernames(value: unknown): string[] | null {
   if (value === undefined) return []
   if (!Array.isArray(value) || value.length > MAX_MEMBERS) return null
@@ -206,7 +226,8 @@ async function route(request: Request, env: LetterboxdEnv, ctx: ExecutionContext
     const name = body?.name === undefined ? group.name : cleanName(body.name)
     const add = usernames(body?.add)
     const remove = usernames(body?.remove)
-    if (!name || !add || !remove) return json({ error: 'bad_request' }, 400)
+    const aliases = parseAliases(body?.aliases, current)
+    if (!name || !add || !remove || !aliases) return json({ error: 'bad_request' }, 400)
     const fresh = add.filter((u) => !current.includes(u))
     if (current.length - remove.filter((u) => current.includes(u)).length + fresh.length > MAX_MEMBERS) {
       return json({ error: 'too_many_members' }, 400)
@@ -216,6 +237,7 @@ async function route(request: Request, env: LetterboxdEnv, ctx: ExecutionContext
       db.prepare('UPDATE lb_groups SET name = ?2, updated_at = ?3 WHERE id = ?1').bind(id, name, now),
       db.prepare('DELETE FROM lb_group_members WHERE group_id = ?1 AND username IN (SELECT value FROM json_each(?2))').bind(id, JSON.stringify(remove)),
       ...addMembersStatements(db, id, fresh, (maxPos?.p ?? -1) + 1),
+      ...aliases.map(([u, alias]) => db.prepare('UPDATE lb_group_members SET alias = ?3 WHERE group_id = ?1 AND username = ?2').bind(id, u, alias)),
     ])
     if (fresh.length > 0) ctx.waitUntil(readFeedsNow(db, fresh, now))
     return json(await readGroup(db, { ...group, name, updated_at: now }))
@@ -289,6 +311,8 @@ export interface GroupData {
   members: {
     username: string
     displayName: string | null
+    /** Le nom choisi pour ce membre dans ce groupe, ou null. */
+    alias: string | null
     status: string
     profile: string
     rssAt: number | null
@@ -297,8 +321,8 @@ export interface GroupData {
     syncing: boolean
     favorites: string[] | null
   }[]
-  /** clé → [titre, année, moyenne Letterboxd] */
-  films: Record<string, [string, number | null, number | null]>
+  /** clé → [titre, année, moyenne Letterboxd, pays (null = pas encore lus), langue principale] */
+  films: Record<string, [string, number | null, number | null, string[] | null, string | null]>
   /** pseudo → [[clé du film, note], …] */
   ratings: Record<string, [string, number][]>
   /** pseudo → [clé du film, …] */
@@ -318,7 +342,7 @@ async function readGroup(db: D1Database, group: { id: string; name: string; upda
   const [members, ratings, watchlist, films, diary] = await db.batch([
     db
       .prepare(
-        `SELECT m.* FROM lb_group_members g JOIN lb_members m ON m.username = g.username
+        `SELECT m.*, g.alias AS alias FROM lb_group_members g JOIN lb_members m ON m.username = g.username
          WHERE g.group_id = ?1 ORDER BY g.position`,
       )
       .bind(group.id),
@@ -336,7 +360,7 @@ async function readGroup(db: D1Database, group: { id: string; name: string; upda
       .bind(group.id),
     db
       .prepare(
-        `SELECT f.key, f.title, f.year, f.avg FROM lb_films f WHERE f.key IN (
+        `SELECT f.key, f.title, f.year, f.avg, f.countries, f.language FROM lb_films f WHERE f.key IN (
            SELECT r.film FROM lb_ratings r JOIN lb_group_members g ON g.username = r.username WHERE g.group_id = ?1
            UNION SELECT w.film FROM lb_watchlist w JOIN lb_group_members g ON g.username = w.username WHERE g.group_id = ?1
            UNION SELECT d.film FROM lb_diary d JOIN lb_group_members g ON g.username = d.username WHERE g.group_id = ?1 AND d.at >= ?2
@@ -353,10 +377,11 @@ async function readGroup(db: D1Database, group: { id: string; name: string; upda
       .bind(group.id, since),
   ])
   const out: GroupData = { id: group.id, name: group.name, updatedAt: group.updated_at, members: [], films: {}, ratings: {}, watchlist: {}, diary: [] }
-  for (const row of members.results as unknown as MemberRow[]) {
+  for (const row of members.results as unknown as (MemberRow & { alias: string | null })[]) {
     out.members.push({
       username: row.username,
       displayName: row.display_name,
+      alias: row.alias,
       status: row.status,
       profile: row.profile,
       rssAt: row.rss_at,
@@ -370,8 +395,8 @@ async function readGroup(db: D1Database, group: { id: string; name: string; upda
   }
   for (const r of ratings.results as { username: string; film: string; rating: number }[]) out.ratings[r.username]?.push([r.film, r.rating])
   for (const w of watchlist.results as { username: string; film: string }[]) out.watchlist[w.username]?.push(w.film)
-  for (const f of films.results as { key: string; title: string; year: number | null; avg: number | null }[]) {
-    out.films[f.key] = [f.title, f.year, f.avg]
+  for (const f of films.results as { key: string; title: string; year: number | null; avg: number | null; countries: string | null; language: string | null }[]) {
+    out.films[f.key] = [f.title, f.year, f.avg, f.countries === null ? null : (JSON.parse(f.countries) as string[]), f.language]
   }
   type D = { username: string; film: string; watched: string | null; at: number; rating: number | null; liked: number; rewatch: number; review: string | null; spoiler: number; poster: string | null }
   for (const d of diary.results as D[]) {
@@ -756,7 +781,7 @@ export interface CollectMember {
 
 export interface CollectBody {
   members: CollectMember[]
-  averages: { slug: string; avg: number; title: string | null; year: number | null }[]
+  averages: { slug: string; avg: number | null; title: string | null; year: number | null; countries: string[] | null; language: string | null }[]
 }
 
 const SLUG_RE = /^[a-z0-9-]{1,120}$/
@@ -800,10 +825,18 @@ export function parseCollect(body: Record<string, unknown> | null, groupMembers:
     for (const v of body.averages) {
       if (typeof v !== 'object' || v === null) return null
       const a = v as Record<string, unknown>
-      if (typeof a.slug !== 'string' || !SLUG_RE.test(a.slug) || typeof a.avg !== 'number' || !(a.avg > 0 && a.avg <= 5)) continue
+      if (typeof a.slug !== 'string' || !SLUG_RE.test(a.slug)) continue
+      const avg = typeof a.avg === 'number' && a.avg > 0 && a.avg <= 5 ? Math.round(a.avg * 100) / 100 : null
+      const countries = Array.isArray(a.countries)
+        ? a.countries.filter((c): c is string => typeof c === 'string' && c.length > 0 && c.length <= 60).slice(0, 6)
+        : null
+      const language = typeof a.language === 'string' && a.language.length > 0 && a.language.length <= 60 ? a.language : null
+      if (avg === null && countries === null) continue
       averages.push({
         slug: a.slug,
-        avg: Math.round(a.avg * 100) / 100,
+        avg,
+        countries,
+        language,
         title: typeof a.title === 'string' && a.title.length <= 300 ? a.title : null,
         year: typeof a.year === 'number' && Number.isInteger(a.year) ? a.year : null,
       })
@@ -875,7 +908,9 @@ async function storeCollect(db: D1Database, body: CollectBody, now: number): Pro
     await db
       .prepare(
         `UPDATE lb_films SET
-           avg = (SELECT json_extract(value, '$.avg') FROM json_each(?1) WHERE json_extract(value, '$.slug') = lb_films.key),
+           avg = COALESCE((SELECT json_extract(value, '$.avg') FROM json_each(?1) WHERE json_extract(value, '$.slug') = lb_films.key), avg),
+           countries = COALESCE((SELECT json(json_extract(value, '$.countries')) FROM json_each(?1) WHERE json_extract(value, '$.slug') = lb_films.key), countries),
+           language = COALESCE((SELECT json_extract(value, '$.language') FROM json_each(?1) WHERE json_extract(value, '$.slug') = lb_films.key), language),
            title = COALESCE((SELECT json_extract(value, '$.title') FROM json_each(?1) WHERE json_extract(value, '$.slug') = lb_films.key), title),
            year = COALESCE((SELECT json_extract(value, '$.year') FROM json_each(?1) WHERE json_extract(value, '$.slug') = lb_films.key), year),
            avg_at = ?2
@@ -963,13 +998,27 @@ async function refreshFeeds(db: D1Database, budget: Budget, now: number): Promis
   }
 }
 
+/**
+ * La prochaine relecture complète : le lundi suivant à 3 h UTC (au moins 12 h
+ * plus tard), la même pour tout le monde. Les membres d'un groupe sont ainsi
+ * relus ensemble, la même nuit, plutôt que chacun à son propre jour.
+ */
+export function nextWeeklySlot(now: number): number {
+  const from = new Date(now + 12 * HOUR_MS)
+  const slot = Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate(), 3)
+  const day = new Date(slot).getUTCDay() // 0 = dimanche, 1 = lundi
+  let next = slot + ((8 - day) % 7) * DAY_MS
+  if (next < from.getTime()) next += WEEK_MS
+  return next
+}
+
 /** Avance la relecture d'un membre autant que le budget le permet. */
 async function advanceMember(db: D1Database, member: MemberRow, budget: Budget, paused: boolean, now: number): Promise<'ok' | 'blocked'> {
   const u = member.username
   let crawl: Crawl = member.crawl ? (JSON.parse(member.crawl) as Crawl) : { started: now, phase: 'rss', page: 1, rated: 0, wanted: 0 }
   const save = (c: Crawl | null, extra: D1PreparedStatement[] = []) =>
     db.batch([
-      db.prepare('UPDATE lb_members SET crawl = ?2, next_sync_at = ?3 WHERE username = ?1').bind(u, c ? JSON.stringify(c) : null, c ? now : now + WEEK_MS),
+      db.prepare('UPDATE lb_members SET crawl = ?2, next_sync_at = ?3 WHERE username = ?1').bind(u, c ? JSON.stringify(c) : null, c ? now : nextWeeklySlot(now)),
       ...extra,
     ])
 
@@ -1157,6 +1206,14 @@ async function refreshAverages(db: D1Database, budget: Budget, now: number): Pro
     .all<{ key: string }>()
   const keys = missing.results.map((r) => r.key)
   if (keys.length < budget.html) {
+    // Puis les films dont le pays n'a jamais été lu (index partiel lb_films_no_country).
+    const noCountry = await db
+      .prepare("SELECT key FROM lb_films WHERE countries IS NULL AND key NOT LIKE 'boxd:%' LIMIT ?1")
+      .bind(budget.html)
+      .all<{ key: string }>()
+    for (const r of noCountry.results) if (keys.length < budget.html && !keys.includes(r.key)) keys.push(r.key)
+  }
+  if (keys.length < budget.html) {
     const stale = await db
       .prepare("SELECT key FROM lb_films WHERE avg_at < ?1 AND key NOT LIKE 'boxd:%' ORDER BY avg_at LIMIT ?2")
       .bind(now - AVG_MAX_AGE_MS, budget.html - keys.length)
@@ -1169,16 +1226,17 @@ async function refreshAverages(db: D1Database, budget: Budget, now: number): Pro
     const page = await fetchHtml(`${SITE}/film/${key}/`)
     if (page.kind === 'blocked') return 'blocked'
     if (page.kind === 'error') continue
-    const film = page.kind === 'ok' ? parseFilmPage(page.html) : { title: null, year: null, avg: null }
+    const film = page.kind === 'ok' ? parseFilmPage(page.html) : { title: null, year: null, avg: null, countries: [], language: null }
     await db
       .prepare(
         `UPDATE lb_films SET avg = COALESCE(?2, avg), avg_at = ?3,
            title = CASE WHEN ?4 IS NOT NULL THEN ?4 ELSE title END,
            year = COALESCE(?5, year),
-           norm = CASE WHEN ?4 IS NOT NULL THEN ?6 ELSE norm END
+           norm = CASE WHEN ?4 IS NOT NULL THEN ?6 ELSE norm END,
+           countries = ?7, language = ?8
          WHERE key = ?1`,
       )
-      .bind(key, film.avg, now, film.title, film.year, film.title ? normTitle(film.title, film.year) : null)
+      .bind(key, film.avg, now, film.title, film.year, film.title ? normTitle(film.title, film.year) : null, JSON.stringify(film.countries), film.language)
       .run()
   }
   return 'ok'

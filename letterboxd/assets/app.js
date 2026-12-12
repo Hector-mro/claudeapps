@@ -10,7 +10,7 @@
  * Ouvrir le lien d'un groupe l'ajoute à cet appareil : c'est ainsi qu'on le partage.
  */
 import { API, api, ApiError, local } from './api.js';
-import { analyse, prepare, HALF_STARS } from './stats.js';
+import { analyse, prepare, memberName, HALF_STARS } from './stats.js';
 import { readExport } from './export.js';
 import { buildFeed, daysBetween } from './feed.js';
 
@@ -43,6 +43,11 @@ const plural = (n, one, many) => `${n} ${n > 1 ? many : one}`;
 
 function esc(value) {
   return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+/** Deux noms l'un sous l'autre : la première colonne des tableaux reste étroite. */
+function pairNames(a, b) {
+  return `<span class="pn">${esc(a)}</span><span class="pn"><span class="dim">et</span> ${esc(b)}</span>`;
 }
 
 function filmLabel(film) {
@@ -126,7 +131,7 @@ function renderHome() {
       <ul class="rows groups">
         ${groups.map((g) => `
           <li><a class="row" href="#/g/${g.id}">
-            <span class="row-main"><b>${esc(g.name)}</b><small>${esc(joinNames(g.members.map((n) => n.split(' ')[0])))}</small></span>
+            <span class="row-main"><b>${esc(g.name)}</b><small>${esc(joinNames(g.members))}</small></span>
             ${icon('chevron')}
           </a></li>`).join('')}
       </ul>` : `
@@ -492,10 +497,12 @@ function relative(ms) {
 const SECTIONS = [
   ['profils', 'Profils'],
   ['paires', 'Paires'],
+  ['accords', 'Mêmes notes'],
   ['public', 'Public'],
   ['favoris', 'Favoris'],
   ['severite', 'Sévérité'],
   ['epoques', 'Époques'],
+  ['pays', 'Pays'],
   ['envies', 'Envies'],
   ['precautions', 'Précautions'],
 ];
@@ -532,10 +539,12 @@ function drawStats(group, { stale = false, refreshing = false } = {}) {
   const panels = [
     intro + sectionProfiles(a),
     sectionPairs(a),
+    sectionSame(a),
     sectionPublic(a),
     sectionFavorites(a),
     sectionSeverity(a),
     sectionDecades(a),
+    sectionOrigins(a),
     sectionWatchlists(a),
     sectionCaveats(),
   ];
@@ -659,7 +668,7 @@ function sectionPairs(a) {
   if (a.pairs.length === 0) return section('paires', 'Comparaisons deux à deux', '<p class="empty">Aucun film vu par deux personnes du groupe.</p>');
   const rows = a.pairs.map((p) => `
     <tr class="${p.n < 10 ? 'thin' : ''}">
-      <th scope="row">${esc(p.a)} et ${esc(p.b)}<small>${p.higher ? `${esc(p.higher)} note plus haut (+${n2(p.by)})` : 'notent pareil'}</small></th>
+      <th scope="row">${pairNames(p.a, p.b)}<small>${p.higher ? `${esc(p.higher)} note plus haut (+${n2(p.by)})` : 'notent pareil'}</small></th>
       <td>${p.n}</td><td>${n2(p.rho)}</td><td>${n2(p.gap)}</td>
     </tr>`);
   const dis = a.disagreements.map((d) => `
@@ -757,6 +766,33 @@ function sectionSeverity(a) {
     <p class="note">Modèle mixte (note ~ personne + (1 | film)) sur les ${m.films} films vus par au moins deux personnes, qui tient compte du fait que certains films sont meilleurs que d’autres. Un effet de +0,3 : « 0,3 étoile au-dessus du groupe, à film égal ». Le trait montre la marge d’erreur ; s’il croise le zéro, pas d’écart net. Plus fiable à chaque ami ajouté.</p>`);
 }
 
+// 2 bis ---------------------------------------------------------------
+
+function sameFilms(films) {
+  return `<ul class="list compact">${films.map((f) => `
+    <li><div class="li-head">${filmLabel(f.film)}<span class="num">${n1(f.rating)} ★${f.film.avg !== null ? ` <span class="dim">· ${n2(f.film.avg)}</span>` : ''}</span></div></li>`).join('')}</ul>`;
+}
+
+function sectionSame(a) {
+  const s = a.same;
+  if (!s.pairs.length) return section('accords', 'Les mêmes notes', '<p class="empty">Aucun film vu par deux personnes du groupe.</p>');
+  const rows = s.pairs.map((p) => `
+    <tr class="${p.n < 10 ? 'thin' : ''}"><th scope="row">${pairNames(p.a, p.b)}</th><td>${p.same}</td><td>${p.n}</td><td>${pct(p.share)}</td></tr>`);
+  const all = s.all
+    ? (s.all.same
+      ? `<h3>Tout le groupe d’accord</h3><p class="lede-s">${plural(s.all.same, 'film noté', 'films notés')} pareil par les ${s.all.people}, sur ${plural(s.all.n, 'film vu', 'films vus')} par tout le monde${s.all.same > s.all.films.length ? ` ; les ${s.all.films.length} mieux notés sur Letterboxd` : ''} :</p>${sameFilms(s.all.films)}`
+      : `<p class="note">Aucun des ${plural(s.all.n, 'film vu', 'films vus')} par tout le monde n’a reçu la même note de chacun.</p>`)
+    : '';
+  const details = s.pairs.filter((p) => p.films.length).map((p) => `
+    <li><div class="li-head"><b>${esc(p.a)} et ${esc(p.b)}</b><span class="num">${p.same > p.films.length ? `${p.films.length} sur ${p.same}` : ''}</span></div>${sameFilms(p.films)}</li>`).join('');
+  return section('accords', 'Les mêmes notes', `
+    <p class="lede-s">Les films notés exactement pareil, à la demi-étoile près.</p>
+    ${table(['', 'Mêmes notes', 'Films communs', 'Part'], rows)}
+    <p class="note">En gris : moins de 10 films communs.</p>
+    ${all}
+    ${details ? `<h3>Lesquels ?</h3><p class="lede-s">Pour chaque paire, les films notés pareil les mieux notés sur Letterboxd (moyenne en gris).</p><ul class="list">${details}</ul>` : ''}`);
+}
+
 // 6 ------------------------------------------------------------------
 
 function sectionDecades(a) {
@@ -775,6 +811,49 @@ function sectionDecades(a) {
     <p class="note">Décennie médiane : ${people.map((p) => `${esc(p.name)} ${ok(p.median) ? `${Math.round(p.median)}s` : DASH}`).join(' · ')}.</p>`);
 }
 
+// 6 bis ---------------------------------------------------------------
+
+const COUNTRIES = {
+  USA: 'États-Unis', UK: 'Royaume-Uni', France: 'France', 'South Korea': 'Corée du Sud', Japan: 'Japon', Germany: 'Allemagne',
+  Italy: 'Italie', Spain: 'Espagne', Canada: 'Canada', China: 'Chine', 'Hong Kong': 'Hong Kong', India: 'Inde', Australia: 'Australie',
+  Mexico: 'Mexique', Sweden: 'Suède', Denmark: 'Danemark', Belgium: 'Belgique', Ireland: 'Irlande', Brazil: 'Brésil', Taiwan: 'Taïwan',
+  Iran: 'Iran', 'Russian Federation': 'Russie', Norway: 'Norvège', Poland: 'Pologne', Netherlands: 'Pays-Bas', Argentina: 'Argentine',
+  'New Zealand': 'Nouvelle-Zélande', Switzerland: 'Suisse', Austria: 'Autriche', Turkey: 'Turquie', Thailand: 'Thaïlande',
+  Finland: 'Finlande', Greece: 'Grèce', Portugal: 'Portugal', Hungary: 'Hongrie', Czechia: 'Tchéquie', Israel: 'Israël', Romania: 'Roumanie',
+};
+const LANGUAGES = {
+  English: 'Anglais', French: 'Français', Korean: 'Coréen', Japanese: 'Japonais', Spanish: 'Espagnol', German: 'Allemand',
+  Italian: 'Italien', Mandarin: 'Mandarin', Chinese: 'Chinois', Cantonese: 'Cantonais', Hindi: 'Hindi', Russian: 'Russe',
+  Swedish: 'Suédois', Danish: 'Danois', Portuguese: 'Portugais', Persian: 'Persan', Norwegian: 'Norvégien', Polish: 'Polonais',
+  Dutch: 'Néerlandais', Turkish: 'Turc', Arabic: 'Arabe', Thai: 'Thaï', Finnish: 'Finnois', Greek: 'Grec', Hebrew: 'Hébreu',
+  Hungarian: 'Hongrois', Romanian: 'Roumain', Czech: 'Tchèque', 'No spoken language': 'Sans dialogue',
+};
+
+function shareTable(t, labels, what) {
+  const people = t.people.filter((p) => p.total > 0);
+  const rows = t.rows.map((v, i) => `
+    <tr><th scope="row">${v === null ? '<span class="dim">Autres</span>' : esc(labels[v] || v)}</th>${people.map((p) => {
+      const c = p.cells[i];
+      const alpha = c.share === 0 ? 0 : 0.12 + Math.min(1, c.share / 0.6) * 0.68;
+      return `<td class="heat${alpha > 0.5 ? ' strong' : ''}" style="--a:${alpha.toFixed(2)}" data-tip="${esc(`${p.name}, ${v === null ? 'autres' : labels[v] || v} : ${plural(c.count, 'film', 'films')} (${pct(c.share)} de ses films ${what})`)}">${c.count ? pct(c.share) : ''}</td>`;
+    }).join('')}</tr>`);
+  return table(['', ...people.map((p) => esc(p.name))], rows, { cls: 'heatmap shares' });
+}
+
+function sectionOrigins(a) {
+  const o = a.origins;
+  if (!ok(o.coverage) || o.coverage === 0) {
+    return section('pays', 'Pays et langues', `<p class="empty">Pays et langues des films pas encore lus. Ils viennent de la page de chaque film sur Letterboxd : le serveur les lit peu à peu, ou « Collecter » (écran Membres) les rapporte d’un coup.</p>`);
+  }
+  return section('pays', 'Pays et langues', `
+    <p class="lede-s">D’où viennent les films notés par chacun, en part de ses films.</p>
+    <h3>Pays</h3>
+    ${shareTable(o.countries, COUNTRIES, 'notés')}
+    <h3>Langue principale</h3>
+    ${shareTable(o.languages, LANGUAGES, 'notés')}
+    <p class="note">Pour une coproduction, seul le premier pays indiqué par Letterboxd compte, en général le principal : le classement reste approximatif. Pays connus pour ${pct(o.coverage)} des notes${o.coverage < 0.95 ? ', les autres arrivent peu à peu' : ''}.</p>`);
+}
+
 // 7 ------------------------------------------------------------------
 
 function sectionWatchlists(a) {
@@ -787,7 +866,7 @@ function sectionWatchlists(a) {
   const common = w.common.map((c) => `
     <li><div class="li-head">${filmLabel(c.film)}<span class="num">${c.film.avg !== null ? n2(c.film.avg) : ''}</span></div>
       <div class="li-sub">Envie de ${esc(joinNames(c.names))}${c.seen.length ? ` · déjà vu par ${notes(c.seen)}` : ''}</div></li>`).join('');
-  const similar = w.similar.map((s) => `<tr><th scope="row">${esc(s.a)} et ${esc(s.b)}</th><td>${s.n}</td><td>${pct(s.jaccard)}</td></tr>`);
+  const similar = w.similar.map((s) => `<tr><th scope="row">${pairNames(s.a, s.b)}</th><td>${s.n}</td><td>${pct(s.jaccard)}</td></tr>`);
   const prio = w.priority.map((p) => `
     <li><div class="li-head"><b>${esc(p.name)}</b></div>
       ${p.films.map((f) => `<div class="li-row">${filmLabel(f.film)}<span class="num">${n1(f.score)} ★</span></div><div class="li-sub">${notes(f.notes)}</div>`).join('')}</li>`).join('');
@@ -884,13 +963,18 @@ function drawMembers(group, offline) {
       ${group.members.map((m) => {
         const st = memberStatus(m);
         return `<li class="member">
-          <div class="row-main"><b>${esc(m.displayName || m.username)}</b>
-            <small><a href="https://letterboxd.com/${esc(m.username)}/" target="_blank" rel="noopener">@${esc(m.username)}</a></small>
+          <div class="row-main">
+            <button type="button" class="name-btn" data-rename="${esc(m.username)}" aria-label="Renommer ${esc(memberName(m))}"><b>${esc(memberName(m))}</b>${icon('edit')}</button>
+            <form class="rename" data-rename-form="${esc(m.username)}" hidden>
+              <input maxlength="40" value="${esc(m.alias || '')}" placeholder="${esc(m.displayName || m.username)}" aria-label="Nom dans le groupe" autocomplete="off">
+              <button class="btn small" type="submit">OK</button>
+            </form>
+            <small><a href="https://letterboxd.com/${esc(m.username)}/" target="_blank" rel="noopener">@${esc(m.username)}</a>${m.alias && m.displayName && m.displayName !== m.alias ? ` · ${esc(m.displayName)} sur Letterboxd` : ''}</small>
             <small class="${st.warn ? 'warn' : ''}">${esc(st.text)}</small></div>
           <div class="member-actions">
             ${m.status === 'missing' ? '' : `<label class="btn small" title="Importer l’export Letterboxd de ${esc(m.username)}">${icon('upload')}Importer
               <input type="file" accept=".zip,.csv,application/zip,text/csv" multiple hidden data-import="${esc(m.username)}"></label>`}
-            <button class="icon-btn" type="button" data-remove="${esc(m.username)}" aria-label="Retirer ${esc(m.displayName || m.username)} du groupe">${icon('close')}</button>
+            <button class="icon-btn" type="button" data-remove="${esc(m.username)}" aria-label="Retirer ${esc(memberName(m))} du groupe">${icon('close')}</button>
           </div>
           <p class="import-status hint" data-status="${esc(m.username)}" hidden></p>
         </li>`;
@@ -954,6 +1038,24 @@ function drawMembers(group, offline) {
     const name = document.getElementById('g-name').value.trim();
     if (name && name !== group.name) apply({ name });
   });
+
+  // Renommer un membre : le nom choisi vaut pour tout le groupe ; vide, on revient au nom Letterboxd.
+  app.querySelectorAll('[data-rename]').forEach((b) => b.addEventListener('click', () => {
+    const form = app.querySelector(`[data-rename-form="${b.dataset.rename}"]`);
+    b.hidden = true;
+    form.hidden = false;
+    const input = form.querySelector('input');
+    input.focus();
+    input.select();
+  }));
+  app.querySelectorAll('[data-rename-form]').forEach((form) => form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const u = form.dataset.renameForm;
+    const value = form.querySelector('input').value.trim();
+    const member = group.members.find((m) => m.username === u);
+    if ((member.alias || '') === value) { drawMembers(group, offline); return; }
+    apply({ aliases: { [u]: value || null } });
+  }));
 
   app.querySelectorAll('[data-remove]').forEach((b) => b.addEventListener('click', () => {
     if (b.dataset.armed) apply({ remove: [b.dataset.remove] });

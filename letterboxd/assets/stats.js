@@ -152,8 +152,16 @@ function inverse(A) {
  */
 export function prepare(group) {
   const films = new Map();
-  for (const [key, [title, year, avg]] of Object.entries(group.films || {})) {
-    films.set(key, { key, title: title || 'Film sans titre', year: year ?? null, avg: avg ?? null });
+  for (const [key, [title, year, avg, countries, language]] of Object.entries(group.films || {})) {
+    films.set(key, {
+      key,
+      title: title || 'Film sans titre',
+      year: year ?? null,
+      avg: avg ?? null,
+      // null : pas encore lus ; [] : Letterboxd n'en indique pas.
+      countries: Array.isArray(countries) ? countries : null,
+      language: language ?? null,
+    });
   }
   const people = group.members
     .filter((m) => m.status !== 'missing')
@@ -163,7 +171,7 @@ export function prepare(group) {
       const watchlist = new Set((group.watchlist[m.username] || []).filter((k) => films.has(k)));
       return {
         username: m.username,
-        name: shortName(m, group.members),
+        name: memberName(m),
         ratings,
         watchlist,
         favorites: m.favorites ? m.favorites.filter((k) => films.has(k)) : null,
@@ -173,12 +181,9 @@ export function prepare(group) {
   return { people, films };
 }
 
-/** Le prénom quand il suffit à distinguer, sinon le nom affiché, sinon le pseudo. */
-export function shortName(member, all) {
-  const full = (member.displayName || member.username).trim();
-  const first = full.split(/\s+/)[0];
-  const clash = all.some((o) => o !== member && (o.displayName || o.username).trim().split(/\s+/)[0].toLowerCase() === first.toLowerCase());
-  return clash ? full : first;
+/** Le nom choisi dans le groupe, sinon le nom affiché sur Letterboxd (en entier), sinon le pseudo. */
+export function memberName(member) {
+  return (member.alias || member.displayName || member.username).trim();
 }
 
 // ------------------------------------------------------------------ 1. profils
@@ -246,6 +251,45 @@ export function pairs(data) {
     }
   }
   return out.sort((x, y) => y.n - x.n || x.a.localeCompare(y.a));
+}
+
+/**
+ * Les films notés exactement pareil : pour chaque paire, combien sur combien
+ * de films communs, et les `top` mieux notés sur Letterboxd ; puis, à trois
+ * ou plus, les films vus et notés pareil par tout le groupe.
+ */
+export function sameRatings(data, top = 5) {
+  const byAvg = (x, y) => (y.film.avg ?? -1) - (x.film.avg ?? -1) || x.film.title.localeCompare(y.film.title);
+  const out = { pairs: [], all: null };
+  const ps = data.people;
+  for (let i = 0; i < ps.length; i++) {
+    for (let j = i + 1; j < ps.length; j++) {
+      const a = ps[i];
+      const b = ps[j];
+      let n = 0;
+      const same = [];
+      for (const [k, r] of a.ratings) {
+        if (!b.ratings.has(k)) continue;
+        n++;
+        if (b.ratings.get(k) === r) same.push({ film: data.films.get(k), rating: r });
+      }
+      if (n === 0) continue;
+      out.pairs.push({ a: a.name, b: b.name, n, same: same.length, share: same.length / n, films: same.sort(byAvg).slice(0, top) });
+    }
+  }
+  out.pairs.sort((x, y) => y.share - x.share || y.same - x.same || x.a.localeCompare(y.a));
+  const rated = ps.filter((p) => p.ratings.size > 0);
+  if (rated.length >= 3) {
+    let n = 0;
+    const same = [];
+    for (const [k, r] of rated[0].ratings) {
+      if (!rated.every((p) => p.ratings.has(k))) continue;
+      n++;
+      if (rated.every((p) => p.ratings.get(k) === r)) same.push({ film: data.films.get(k), rating: r });
+    }
+    out.all = { people: rated.length, n, same: same.length, films: same.sort(byAvg).slice(0, top) };
+  }
+  return out;
 }
 
 export function disagreements(data, limit = 10) {
@@ -454,6 +498,50 @@ export function decades(data) {
   };
 }
 
+// ------------------------------------------------------------------ pays et langues
+
+/**
+ * Part de chaque pays (le premier listé par Letterboxd, donc le principal pour
+ * une coproduction) et de chaque langue principale dans les films notés de
+ * chacun. Les `top` plus fréquents du groupe ont leur ligne, le reste va dans
+ * « autres ». `coverage` : part des films notés dont la page a été lue.
+ */
+export function origins(data, top = 7) {
+  const notes = [];
+  let total = 0;
+  for (const p of data.people) {
+    for (const k of p.ratings.keys()) {
+      total++;
+      const f = data.films.get(k);
+      if (f.countries !== null) notes.push({ person: p, film: f });
+    }
+  }
+  function table(pick) {
+    const count = new Map();
+    for (const n of notes) {
+      const v = pick(n.film);
+      if (v) count.set(v, (count.get(v) || 0) + 1);
+    }
+    const order = [...count.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    const keep = order.slice(0, order.length > top + 1 ? top : top + 1).map(([v]) => v);
+    const rows = [...keep, ...(order.length > keep.length ? [null] : [])];
+    const people = data.people.map((p) => {
+      const mine = notes.filter((n) => n.person === p && pick(n.film));
+      const cells = rows.map((v) => {
+        const c = mine.filter((n) => (v === null ? !keep.includes(pick(n.film)) : pick(n.film) === v)).length;
+        return { count: c, share: mine.length ? c / mine.length : 0 };
+      });
+      return { name: p.name, total: mine.length, cells };
+    });
+    return { rows, people };
+  }
+  return {
+    coverage: total ? notes.length / total : NaN,
+    countries: table((f) => f.countries[0] || null),
+    languages: table((f) => f.language),
+  };
+}
+
 // ------------------------------------------------------------------ 7. listes d'envies
 
 export function watchlists(data) {
@@ -527,5 +615,7 @@ export function analyse(group) {
     mixed: mixedModel(data),
     decades: decades(data),
     watchlists: watchlists(data),
+    same: sameRatings(data),
+    origins: origins(data),
   };
 }

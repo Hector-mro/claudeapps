@@ -154,6 +154,29 @@
     }
   }
 
+  /** Pays et langue principale, dans l'onglet « Details » de la page du film. */
+  function filmDetails(doc) {
+    function section(names, kind) {
+      var out = [];
+      doc.querySelectorAll('h3').forEach(function (h) {
+        if (names.indexOf(h.textContent.trim()) === -1 || out.length) return;
+        var list = h.nextElementSibling;
+        if (!list) return;
+        list.querySelectorAll('a[href^="/films/' + kind + '/"]').forEach(function (a) {
+          var name = a.textContent.trim();
+          if (name && out.indexOf(name) === -1) out.push(name);
+        });
+      });
+      return out;
+    }
+    var language = section(['Primary Language', 'Language'], 'language')[0];
+    if (!language) {
+      var any = doc.querySelector('a[href^="/films/language/"]');
+      language = any ? any.textContent.trim() : null;
+    }
+    return { countries: section(['Countries', 'Country'], 'country').slice(0, 6), language: language || null };
+  }
+
   async function averages(slugs, onProgress) {
     var out = [];
     var next = 0;
@@ -166,7 +189,8 @@
           var avg = meta ? parseFloat(meta.getAttribute('content')) : NaN;
           var og = doc.querySelector('meta[property="og:title"]');
           var named = splitName(og ? og.getAttribute('content') : null);
-          if (avg > 0 && avg <= 5) out.push({ slug: slug, avg: avg, title: named.title, year: named.year });
+          var details = filmDetails(doc);
+          out.push({ slug: slug, avg: avg > 0 && avg <= 5 ? avg : null, title: named.title, year: named.year, countries: details.countries, language: details.language });
         }
         onProgress(out.length);
       }
@@ -209,7 +233,8 @@
     var server = await groupFromServer();
     var members = server ? server.members.filter(function (m) { return m.status !== 'missing'; }).map(function (m) { return m.username; }) : CFG.members;
     var known = {};
-    if (server) Object.keys(server.films).forEach(function (k) { if (server.films[k][2] !== null) known[k] = true; });
+    // Un film est connu quand le serveur a sa moyenne et son pays (5ᵉ case, null tant qu'il n'est pas lu).
+    if (server) Object.keys(server.films).forEach(function (k) { var f = server.films[k]; if (f[2] !== null && f[3] != null) known[k] = true; });
 
     var collected = [];
     var refused = null;
@@ -245,7 +270,7 @@
       var slugs = Object.keys(todo);
       if (slugs.length) {
         try {
-          avgs = await averages(slugs, function (n) { say('Moyennes Letterboxd : ' + n + ' sur ' + slugs.length + '…'); });
+          avgs = await averages(slugs, function (n) { say('Pages des films (moyenne, pays) : ' + n + ' sur ' + slugs.length + '…'); });
         } catch (e) {
           if (!(e instanceof Refused)) throw e;
           refused = e.status;
@@ -254,7 +279,7 @@
     }
 
     var ratings = collected.reduce(function (s, m) { return s + m.films.filter(function (f) { return f.rating !== null; }).length; }, 0);
-    var summary = collected.length + ' profil' + (collected.length > 1 ? 's' : '') + ', ' + ratings + ' notes, ' + avgs.length + ' moyennes';
+    var summary = collected.length + ' profil' + (collected.length > 1 ? 's' : '') + ', ' + ratings + ' notes, ' + avgs.length + ' films';
     var note = refused === 'stop' ? 'Arrêté. ' : refused ? 'Letterboxd a refusé une page (' + refused + ') : collecte interrompue. ' : '';
     if (!collected.length && !avgs.length) {
       finish(note + 'Rien à envoyer.');

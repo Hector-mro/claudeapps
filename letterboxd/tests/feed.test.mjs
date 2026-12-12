@@ -71,7 +71,7 @@ test('week facts: summary, shared film, best, clash, marathon, streak', () => {
   const kinds = facts.map((f) => f.kind);
   assert.deepEqual(kinds, ['summary', 'shared', 'best', 'clash', 'marathon', 'streak']);
   assert.deepEqual(facts[0].top, { name: 'Tom', n: 5 });
-  assert.deepEqual(facts[1].who.map((w) => w.name), ['Léa', 'Tom']);
+  assert.deepEqual(facts[1].who.map((w) => w.name), ['Léa Martin', 'Tom']);
   assert.equal(facts[1].daysApart, 3);
   assert.equal(facts[4].n, 3);
   assert.equal(facts[5].n, 3);

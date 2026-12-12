@@ -125,7 +125,7 @@ describe('parseFavorites', () => {
 describe('parseFilmPage', () => {
   it('reads title, year and the Letterboxd average', () => {
     const html = `<meta property="og:title" content="Parasite (2019)" /><meta name="twitter:data2" content="4.51 out of 5" />`
-    expect(parseFilmPage(html)).toEqual({ title: 'Parasite', year: 2019, avg: 4.51 })
+    expect(parseFilmPage(html)).toEqual({ title: 'Parasite', year: 2019, avg: 4.51, countries: [], language: null })
   })
 
   it('falls back on the JSON-LD rating, and has no average for an unrated film', () => {
@@ -167,3 +167,21 @@ describe('helpers', () => {
     expect(isChallenge(200, new Headers(), '<html><head><title>Parasite</title>')).toBe(false)
   })
 })
+
+describe('parseFilmPage countries and language', () => {
+  const details = (countries: string, language: string) => `<meta property="og:title" content="Amélie (2001)" />
+    <h3><span>${countries.includes(' ') ? 'Countries' : 'Country'}</span></h3> <div class="text-sluglist">
+    ${countries.split(' ').map((c) => `<a href="/films/country/${c.toLowerCase()}/" class="text-slug"> ${c} </a>`).join(' ')} </div>
+    <h3><span>Primary Language</span></h3> <div class="text-sluglist"> <a href="/films/language/${language.toLowerCase()}/" class="text-slug">${language}</a> </div>
+    <h3><span>Spoken Languages</span></h3> <div class="text-sluglist"> <a href="/films/language/german/" class="text-slug">German</a> </div>`
+
+  it('reads every country in order and the primary language only', () => {
+    expect(parseFilmPage(details('France Germany', 'French'))).toMatchObject({ countries: ['France', 'Germany'], language: 'French' })
+    expect(parseFilmPage(details('USA', 'English'))).toMatchObject({ countries: ['USA'], language: 'English' })
+  })
+
+  it('gives empty details when the page has none', () => {
+    expect(parseFilmPage('<html></html>')).toMatchObject({ countries: [], language: null })
+  })
+})
+
