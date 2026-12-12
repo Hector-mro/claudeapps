@@ -124,7 +124,7 @@ function renderHome() {
   const groups = local.groups();
   app.innerHTML = `
     <header class="top">
-      <h1>unboxd</h1>
+      <h1>Unboxd</h1>
       <p class="lede">Vos notes Letterboxd comparées entre amis : qui est sévère, qui a les mêmes goûts, quoi voir ensemble.</p>
     </header>
     ${groups.length ? `
@@ -438,7 +438,7 @@ function entryHtml(e) {
   const review = e.review
     ? (e.spoiler
       ? `<details class="entry-review"><summary>Critique (contient des spoilers)</summary><p>${esc(e.review)}</p></details>`
-      : `<p class="entry-review">${esc(e.review)}</p>`)
+      : `<p class="entry-review" aria-expanded="false">${esc(e.review)}</p>`)
     : '';
   return `<li class="entry${n.favorite ? ' fav-entry' : ''}">
     ${e.poster ? `<img class="poster" src="${esc(e.poster)}" alt="" width="46" height="69" loading="lazy" decoding="async" onerror="this.removeAttribute('src');this.className='poster none'">` : '<span class="poster none" aria-hidden="true"></span>'}
@@ -480,7 +480,39 @@ function drawSeances(group, { stale = false, refreshing = false } = {}) {
     ${groupHead(group, 'seances')}
     <p class="meta">${stale ? (refreshing ? 'Mise à jour…' : 'Hors ligne : dernière version reçue.') : lastRead ? `Journaux relus ${relative(lastRead)}, puis toutes les 6 heures environ.` : 'Lecture des journaux en cours…'}</p>
     ${body}`;
+  markLongReviews();
 }
+
+/**
+ * Une critique longue est coupée à quatre lignes, terminées par « … » : la
+ * toucher l'affiche en entier (et la toucher encore la replie).
+ */
+function markLongReviews() {
+  requestAnimationFrame(() => {
+    for (const p of app.querySelectorAll('p.entry-review')) {
+      if (p.scrollHeight <= p.clientHeight + 1) continue;
+      p.classList.add('clamped');
+      p.tabIndex = 0;
+      p.setAttribute('role', 'button');
+      p.setAttribute('aria-label', 'Critique : toucher pour la lire en entier');
+    }
+  });
+}
+
+function toggleReview(p) {
+  const open = p.classList.toggle('open');
+  p.setAttribute('aria-expanded', String(open));
+  p.setAttribute('aria-label', open ? 'Critique : toucher pour la replier' : 'Critique : toucher pour la lire en entier');
+}
+
+app.addEventListener('click', (e) => {
+  const p = e.target.closest && e.target.closest('p.entry-review.clamped');
+  if (p && !getSelection().toString()) toggleReview(p);
+});
+app.addEventListener('keydown', (e) => {
+  const p = e.target.closest && e.target.closest('p.entry-review.clamped');
+  if (p && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggleReview(p); }
+});
 
 const fmtRel = new Intl.RelativeTimeFormat('fr-FR', { numeric: 'auto' });
 function relative(ms) {
@@ -1104,8 +1136,8 @@ function drawMembers(group, offline) {
     try {
       let data;
       try { data = JSON.parse(await collectFile.files[0].text()); }
-      catch (e) { throw new Error('Ce fichier n’est pas une collecte unboxd.'); }
-      if (!data || data.cineclub !== 'collecte' || !Array.isArray(data.members)) throw new Error('Ce fichier n’est pas une collecte unboxd.');
+      catch (e) { throw new Error('Ce fichier n’est pas une collecte Unboxd.'); }
+      if (!data || data.cineclub !== 'collecte' || !Array.isArray(data.members)) throw new Error('Ce fichier n’est pas une collecte Unboxd.');
       if (data.group !== group.id) throw new Error('Cette collecte est celle d’un autre groupe.');
       out.textContent = 'Envoi…';
       const res = await api.collect(group.id, { members: data.members, averages: data.averages || [] });

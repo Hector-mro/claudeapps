@@ -23,7 +23,7 @@ export interface RssEntry {
   watched: string | null
   rewatch: boolean
   liked: boolean
-  /** Le texte de la critique, raccourci ; null sans critique. */
+  /** Le texte de la critique (jusqu'à 6 000 caractères) ; null sans critique. */
   review: string | null
   spoiler: boolean
   /** L'affiche, en petit (a.ltrbxd.com) ; null si absente. */
@@ -156,7 +156,8 @@ export function parseRss(xml: string): RssFeed {
   return { displayName, entries }
 }
 
-const REVIEW_MAX = 400
+/** Assez pour une critique entière ; au-delà, coupée (D1 garde le reste inutilement). */
+const REVIEW_MAX = 6000
 
 /** Le texte de la critique dans la description du flux : sans l'affiche, la mention « Watched on … » ni l'avertissement. */
 export function reviewText(description: string): string | null {
@@ -165,7 +166,8 @@ export function reviewText(description: string): string | null {
     .split(/<\/p>|<br\s*\/?>/i)
     .map((p) => p.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim())
     .filter((p) => p && !/^(Re)?watched on /i.test(p) && !/^This review may contain spoilers\.?$/i.test(p))
-  const text = paragraphs.join(' ').trim()
+  // Les paragraphes restent séparés : l'application les affiche tels quels (white-space: pre-line).
+  const text = paragraphs.join('\n\n').trim()
   if (!text) return null
   return text.length > REVIEW_MAX ? `${text.slice(0, REVIEW_MAX - 1).replace(/\s+\S*$/, '')}…` : text
 }

@@ -236,7 +236,11 @@ body.fill .seg { flex: none; }
 .stars { color: var(--accent); letter-spacing: 0.04em; }
 .heart { color: var(--warm); }
 .small-i { font-size: 0.9rem; }
-.entry-review { margin-top: 6px !important; color: var(--text-2); font-size: 0.9rem; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.entry-review { margin-top: 6px !important; color: var(--text-2); font-size: 0.9rem; line-height: 1.45; white-space: pre-line; display: -webkit-box; -webkit-line-clamp: 4; line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.entry-review.clamped { cursor: pointer; }
+.entry-review.clamped:hover { color: var(--text); }
+.entry-review.open { display: block; -webkit-line-clamp: unset; line-clamp: none; overflow: visible; }
+details.entry-review p { white-space: pre-line; }
 details.entry-review { display: block; }
 details.entry-review summary { cursor: pointer; color: var(--text-3); font-size: 0.85rem; }
 details.entry-review p { margin-top: 4px !important; }

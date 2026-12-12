@@ -1,4 +1,4 @@
-# 🎞️ unboxd
+# 🎞️ Unboxd
 
 Les notes Letterboxd d'un groupe d'amis, comparées : la feuille « Statistiques
 Letterboxd entre amis » devenue application, à ajouter à l'écran d'accueil.
@@ -22,7 +22,7 @@ Letterboxd entre amis » devenue application, à ajouter à l'écran d'accueil.
 L'écran d'ouverture d'un groupe : le journal Letterboxd récent de ses membres
 (30 derniers jours, ou les 20 dernières séances s'il y en a peu), jour par
 jour, avec l'affiche, la note, le cœur, le revisionnage et le début de la
-critique (masquée si elle contient des spoilers). Chaque séance dit ce que le
+critique, coupée à quatre lignes : la toucher l'affiche en entier (masquée si elle contient des spoilers). Chaque séance dit ce que le
 groupe en sait déjà : notes des autres (en orange en cas de gros désaccord),
 « dans les envies de… », premier du groupe à le voir, écart à la moyenne
 Letterboxd. En tête, « Cette semaine » : combien de films, qui mène, films vus

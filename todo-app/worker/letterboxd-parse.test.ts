@@ -49,7 +49,7 @@ describe('parseRss diary fields', () => {
       <description><![CDATA[ <p><img src="https://a.ltrbxd.com/resized/film-poster/5/1/heat-0-600-0-900-crop.jpg?v=1"/></p> <p>La fusillade.</p> <p>Et le café &amp; De Niro.</p> ]]></description>`))
     expect(feed.entries[0]).toMatchObject({
       id: 'letterboxd-review-123', watched: '2026-12-08', rewatch: true, liked: true, spoiler: false,
-      review: 'La fusillade. Et le café & De Niro.',
+      review: 'La fusillade.\n\nEt le café & De Niro.',
       poster: 'https://a.ltrbxd.com/resized/film-poster/5/1/heat-0-150-0-225-crop.jpg?v=1',
     })
   })

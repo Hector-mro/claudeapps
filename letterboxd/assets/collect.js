@@ -34,7 +34,7 @@
     'font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;text-align:left');
   var title = document.createElement('div');
   title.setAttribute('style', 'font-weight:600;margin-bottom:6px');
-  title.textContent = 'unboxd · ' + CFG.name;
+  title.textContent = 'Unboxd · ' + CFG.name;
   var line = document.createElement('div');
   line.setAttribute('style', 'color:#a3b0bc');
   var action = document.createElement('button');
@@ -293,7 +293,7 @@
     else if (outcome === 'gone') finish('Ce groupe n’existe plus sur le serveur.');
     else {
       download(payload);
-      finish(note + 'Le navigateur n’a pas laissé envoyer les données : un fichier vient d’être téléchargé (' + summary + '). Importez-le dans unboxd, écran Membres, « Importer une collecte ».', link);
+      finish(note + 'Le navigateur n’a pas laissé envoyer les données : un fichier vient d’être téléchargé (' + summary + '). Importez-le dans Unboxd, écran Membres, « Importer une collecte ».', link);
     }
   }
 
