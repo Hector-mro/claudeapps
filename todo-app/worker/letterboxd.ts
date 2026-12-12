@@ -61,6 +61,8 @@ const DIARY_KEEP_MS = 120 * DAY_MS
 const DIARY_SENT_MS = 60 * DAY_MS
 /** Moyenne Letterboxd relue au plus une fois par mois. */
 const AVG_MAX_AGE_MS = 30 * DAY_MS
+/** Films jamais lus examinés par passage du cron, pour écarter ceux qu'une seule personne veut voir. */
+const CLASSIFY_BATCH = 200
 /** Après un refus de Letterboxd, plus aucune page HTML pendant ce délai. */
 const BLOCK_PAUSE_MS = DAY_MS
 
@@ -527,6 +529,24 @@ function filmStatement(db: D1Database, films: FilmUpsert[]): D1PreparedStatement
 }
 
 /**
+ * Un film vu par quelqu'un (noté, au journal, en favori) ou voulu par deux
+ * personnes : sa page est lue pour sa moyenne et ses pays. Ceux qu'une seule
+ * personne veut voir ne le sont pas, pour épargner Letterboxd et le cron. Ils
+ * gardent `avg_at = 0` (« pas lu exprès ») hors des index de lecture.
+ */
+const READABLE = `(EXISTS (SELECT 1 FROM lb_ratings r WHERE r.film = lb_films.key)
+  OR EXISTS (SELECT 1 FROM lb_diary d WHERE d.film = lb_films.key)
+  OR lb_films.key IN (SELECT j.value FROM lb_members m, json_each(m.favorites) j WHERE m.favorites IS NOT NULL)
+  OR (SELECT COUNT(*) FROM lb_watchlist w WHERE w.film = lb_films.key) >= 2)`
+
+/** Ces films viennent d'être vus : s'ils avaient été écartés, leur page est à lire. */
+function wakeStatement(db: D1Database, keys: string[]): D1PreparedStatement {
+  return db
+    .prepare('UPDATE lb_films SET avg_at = NULL WHERE +avg_at = 0 AND key IN (SELECT value FROM json_each(?1))')
+    .bind(JSON.stringify(keys))
+}
+
+/**
  * Une note ne remplace la précédente que si elle est au moins aussi récente :
  * `updated_at` est la date de l'entrée du journal (flux), de la note (export)
  * ou de la lecture du profil, qui donne l'état présent.
@@ -579,6 +599,7 @@ async function storeFeed(db: D1Database, username: string, feed: FeedResult, now
   if (rated.length > 0) statements.push(ratingStatement(db, username, rated, 'rss'))
   const recent = feed.feed.entries.filter((e) => e.at >= now - DIARY_KEEP_MS)
   if (recent.length > 0) statements.push(diaryStatement(db, username, recent))
+  if (entries.length > 0) statements.push(wakeStatement(db, entries.map((e) => e.slug)))
   await db.batch(statements)
 }
 
@@ -750,6 +771,8 @@ async function importExport(db: D1Database, username: string, body: ImportBody, 
       .prepare('UPDATE lb_members SET imported_at = ?2, favorites = COALESCE(?3, favorites) WHERE username = ?1')
       .bind(username, now, favorites && favorites.length > 0 ? JSON.stringify(favorites) : null),
   )
+  const seen = [...ratings.map((r) => r.film), ...(favorites ?? [])]
+  for (let i = 0; i < seen.length; i += 3000) statements.push(wakeStatement(db, seen.slice(i, i + 3000)))
   await db.batch(statements)
   return { ratings: ratings.length, watchlist: wanted.length }
 }
@@ -901,6 +924,8 @@ async function storeCollect(db: D1Database, body: CollectBody, now: number): Pro
     if (m.favorites && m.favorites.length > 0) {
       statements.push(db.prepare('UPDATE lb_members SET favorites = ?2 WHERE username = ?1').bind(u, JSON.stringify(m.favorites)))
     }
+    const seen = [...rated.map((r) => r.film), ...(m.favorites ?? [])]
+    for (let i = 0; i < seen.length; i += 3000) statements.push(wakeStatement(db, seen.slice(i, i + 3000)))
     if (statements.length > 0) await db.batch(statements)
   }
   if (body.averages.length > 0) {
@@ -1068,7 +1093,10 @@ async function advanceMember(db: D1Database, member: MemberRow, budget: Budget, 
     if (crawl.phase === 'profile') {
       const favorites = parseFavorites(html)
       const extra: D1PreparedStatement[] = []
-      if (favorites && favorites.length > 0) extra.push(db.prepare('UPDATE lb_members SET favorites = ?2 WHERE username = ?1').bind(u, JSON.stringify(favorites)))
+      if (favorites && favorites.length > 0) {
+        extra.push(db.prepare('UPDATE lb_members SET favorites = ?2 WHERE username = ?1').bind(u, JSON.stringify(favorites)))
+        extra.push(wakeStatement(db, favorites))
+      }
       crawl = { ...crawl, phase: 'films', page: 1 }
       await save(crawl, extra)
       continue
@@ -1080,7 +1108,7 @@ async function advanceMember(db: D1Database, member: MemberRow, budget: Budget, 
       extra.push(filmStatement(db, gridFilms(grid.items)))
       if (crawl.phase === 'films') {
         const rated = grid.items.filter((i) => i.rating !== null).map((i) => ({ film: i.slug, rating: i.rating as number, at: now }))
-        if (rated.length > 0) extra.push(ratingStatement(db, u, rated, 'profile'))
+        if (rated.length > 0) extra.push(ratingStatement(db, u, rated, 'profile'), wakeStatement(db, rated.map((r) => r.film)))
         crawl = { ...crawl, rated: crawl.rated + rated.length }
       } else {
         extra.push(watchlistStatement(db, u, grid.items.map((i) => i.slug), 'profile', now))
@@ -1137,6 +1165,10 @@ async function dailyCleanup(db: D1Database, now: number): Promise<void> {
          AND NOT EXISTS (SELECT 1 FROM lb_diary d WHERE d.film = lb_films.key)
          AND NOT EXISTS (SELECT 1 FROM lb_members m, json_each(m.favorites) j WHERE j.value = lb_films.key)`,
     ),
+    // Les films qu'une seule personne veut voir ne sont plus relus ; ceux qui
+    // ont été vus depuis, ou voulus par une deuxième personne, reviennent.
+    db.prepare(`UPDATE lb_films SET avg_at = 0 WHERE avg_at > 0 AND key NOT LIKE 'boxd:%' AND NOT ${READABLE}`),
+    db.prepare(`UPDATE lb_films SET avg_at = NULL WHERE avg_at = 0 AND key NOT LIKE 'boxd:%' AND ${READABLE}`),
   ])
 }
 
@@ -1195,27 +1227,35 @@ async function mergeFilm(db: D1Database, from: string, to: string): Promise<void
   ])
 }
 
-/** La moyenne Letterboxd des films vus ou voulus par un membre, d'abord ceux qui n'en ont pas. */
+/** La moyenne et les pays des films vus (ou voulus par deux personnes), d'abord ceux qui n'ont jamais été lus. */
 async function refreshAverages(db: D1Database, budget: Budget, now: number): Promise<'ok' | 'blocked'> {
-  // D'abord les films sans moyenne, puis les plus anciennes : deux lectures par
-  // l'index de avg_at, qui ne lisent que les lignes retenues. Les films que plus
+  // D'abord les films jamais lus, puis les plus anciens : des lectures par
+  // l'index de avg_at, qui ne lisent que les lignes retenues. Les films nouveaux
+  // qu'une seule personne veut voir sont d'abord écartés (avg_at = 0), par
+  // paquets, pour ne pas les relire à chaque passage. Les films que plus
   // personne ne regarde sont effacés par le ménage du jour.
-  const missing = await db
-    .prepare("SELECT key FROM lb_films WHERE avg_at IS NULL AND key NOT LIKE 'boxd:%' LIMIT ?1")
-    .bind(budget.html)
-    .all<{ key: string }>()
+  const [, missing] = await db.batch<{ key: string }>([
+    db
+      .prepare(
+        `UPDATE lb_films SET avg_at = 0 WHERE key IN (
+           SELECT key FROM lb_films WHERE avg_at IS NULL AND key NOT LIKE 'boxd:%' LIMIT ?1)
+         AND NOT ${READABLE}`,
+      )
+      .bind(CLASSIFY_BATCH),
+    db.prepare("SELECT key FROM lb_films WHERE avg_at IS NULL AND key NOT LIKE 'boxd:%' LIMIT ?1").bind(budget.html),
+  ])
   const keys = missing.results.map((r) => r.key)
   if (keys.length < budget.html) {
-    // Puis les films dont le pays n'a jamais été lu (index partiel lb_films_no_country).
+    // Puis les films lus avant que le pays le soit (index partiel lb_films_no_country).
     const noCountry = await db
-      .prepare("SELECT key FROM lb_films WHERE countries IS NULL AND key NOT LIKE 'boxd:%' LIMIT ?1")
+      .prepare("SELECT key FROM lb_films INDEXED BY lb_films_no_country WHERE countries IS NULL AND avg_at > 0 AND key NOT LIKE 'boxd:%' LIMIT ?1")
       .bind(budget.html)
       .all<{ key: string }>()
     for (const r of noCountry.results) if (keys.length < budget.html && !keys.includes(r.key)) keys.push(r.key)
   }
   if (keys.length < budget.html) {
     const stale = await db
-      .prepare("SELECT key FROM lb_films WHERE avg_at < ?1 AND key NOT LIKE 'boxd:%' ORDER BY avg_at LIMIT ?2")
+      .prepare("SELECT key FROM lb_films WHERE avg_at > 0 AND avg_at < ?1 AND key NOT LIKE 'boxd:%' ORDER BY avg_at LIMIT ?2")
       .bind(now - AVG_MAX_AGE_MS, budget.html - keys.length)
       .all<{ key: string }>()
     keys.push(...stale.results.map((r) => r.key))

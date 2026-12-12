@@ -548,13 +548,11 @@ export function watchlists(data) {
   const people = data.people.filter((p) => p.watchlist.size > 0 || p.member.profile === 'ok' || p.member.importedAt);
   const perPerson = people.map((p) => {
     const keys = [...p.watchlist];
-    const avgs = keys.map((k) => data.films.get(k).avg).filter((a) => a !== null);
     return {
       name: p.name,
       count: keys.length,
       shared: keys.filter((k) => people.some((o) => o !== p && o.watchlist.has(k))).length,
       seen: keys.filter((k) => data.people.some((o) => o !== p && o.ratings.has(k))).length,
-      avg: avgs.length ? mean(avgs) : NaN,
     };
   });
 
