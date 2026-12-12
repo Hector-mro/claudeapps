@@ -71,8 +71,10 @@ date :
   entrées de journal. Il répond toujours, et il est relu toutes les 6 heures
   environ pour l'écran Séances ;
 - les **pages de son profil** (tous ses films notés, sa liste d'envies, ses
-  favoris) et la **page de chaque film** (moyenne Letterboxd), quand
-  Letterboxd les laisse lire. Elles peuvent être protégées par un défi
+  favoris) et la **page de chaque film** (moyenne Letterboxd, pays, langue),
+  quand Letterboxd les laisse lire. Seuls les films vus par quelqu'un, ou
+  voulus par au moins deux membres, ont leur page lue : un film qu'une seule
+  personne veut voir n'en a pas besoin. Elles peuvent être protégées par un défi
   anti-robot : le serveur s'arrête alors un jour, sans chercher à le
   contourner ;
 - le **favori « Collecter »**, lancé depuis letterboxd.com sur un ordinateur

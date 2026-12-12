@@ -262,11 +262,22 @@
 
     var avgs = [];
     if (!refused) {
-      var todo = {};
-      collected.forEach(function (m) {
-        m.films.concat(m.watchlist || []).forEach(function (f) { if (!known[f.slug]) todo[f.slug] = true; });
-        (m.favorites || []).forEach(function (s) { if (!known[s]) todo[s] = true; });
+      // Les films vus (ou mis en favori) par quelqu'un, et ceux que deux personnes
+      // au moins veulent voir. Ceux d'une seule liste d'envies ne sont pas lus.
+      var wanted = {};
+      var lists = {};
+      collected.forEach(function (m) { if (m.watchlist) lists[m.username] = m.watchlist.map(function (f) { return f.slug; }); });
+      if (server) Object.keys(server.watchlist || {}).forEach(function (u) { if (!lists[u]) lists[u] = server.watchlist[u]; });
+      Object.keys(lists).forEach(function (u) {
+        lists[u].forEach(function (s) { wanted[s] = (wanted[s] || 0) + 1; });
       });
+      var todo = {};
+      function want(s) { if (!known[s]) todo[s] = true; }
+      collected.forEach(function (m) {
+        m.films.forEach(function (f) { want(f.slug); });
+        (m.favorites || []).forEach(want);
+      });
+      Object.keys(wanted).forEach(function (s) { if (wanted[s] >= 2) want(s); });
       var slugs = Object.keys(todo);
       if (slugs.length) {
         try {

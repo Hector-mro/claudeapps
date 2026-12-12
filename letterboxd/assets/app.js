@@ -894,7 +894,7 @@ function sectionWatchlists(a) {
     return section('envies', 'Les listes d’envies', '<p class="empty">Listes d’envies inconnues : Letterboxd ne les donne que par la page du profil ou l’export.</p>');
   }
   const rows = w.people.map((p) => `
-    <tr><th scope="row">${esc(p.name)}</th><td>${p.count}</td><td>${p.shared}</td><td>${p.seen}</td><td>${n2(p.avg)}</td></tr>`);
+    <tr><th scope="row">${esc(p.name)}</th><td>${p.count}</td><td>${p.shared}</td><td>${p.seen}</td></tr>`);
   const common = w.common.map((c) => `
     <li><div class="li-head">${filmLabel(c.film)}<span class="num">${c.film.avg !== null ? n2(c.film.avg) : ''}</span></div>
       <div class="li-sub">Envie de ${esc(joinNames(c.names))}${c.seen.length ? ` · déjà vu par ${notes(c.seen)}` : ''}</div></li>`).join('');
@@ -903,7 +903,7 @@ function sectionWatchlists(a) {
     <li><div class="li-head"><b>${esc(p.name)}</b></div>
       ${p.films.map((f) => `<div class="li-row">${filmLabel(f.film)}<span class="num">${n1(f.score)} ★</span></div><div class="li-sub">${notes(f.notes)}</div>`).join('')}</li>`).join('');
   return section('envies', 'Les listes d’envies', `
-    ${table(['', 'À voir', 'Aussi voulus par un ami', 'Déjà vus par un ami', 'Moy. Letterboxd'], rows)}
+    ${table(['', 'À voir', 'Aussi voulus par un ami', 'Déjà vus par un ami'], rows)}
     ${common ? `<h3>Les envies communes</h3><p class="lede-s">Les films que plusieurs d’entre vous veulent voir : des idées de séance commune.</p><ul class="list">${common}</ul>` : ''}
     ${similar.length ? `<h3>Qui a les mêmes envies ?</h3>${table(['', 'Films en commun', 'Proximité'], similar)}
       <p class="note">La proximité est la part des films en commun parmi tous les films des deux listes (indice de Jaccard).</p>` : ''}
