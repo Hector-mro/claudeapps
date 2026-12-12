@@ -62,8 +62,19 @@ code » et taper le nouveau.
 publie sur Pages (`.github/workflows/deploy-pages.yml`). Son adresse d'API
 vient de `.env.production`.
 
-**L'API** se déploie à la main, depuis `todo-app/`, seulement quand `worker/`
-ou `migrations/` changent :
+**L'API** se déploie à la main, seulement quand `worker/` ou `migrations/`
+changent. Sans ordinateur : onglet **Actions** du dépôt → **Deploy Worker** →
+**Run workflow** (`.github/workflows/deploy-worker.yml` : vérifie les types,
+lance les tests, applique les migrations D1 en attente, puis déploie). Il lui
+faut deux secrets du dépôt (Settings → Secrets and variables → Actions) :
+
+- `CLOUDFLARE_API_TOKEN` : une clé d'API Cloudflare (Mon profil → API Tokens →
+  Create Token → modèle « Edit Cloudflare Workers », en ajoutant la
+  permission Account → D1 → Edit) ;
+- `CLOUDFLARE_ACCOUNT_ID` : l'identifiant du compte (colonne de droite de la
+  page Workers & Pages, ou le code dans l'adresse dash.cloudflare.com/<id>/).
+
+Ou depuis un ordinateur, dans `todo-app/` :
 
 ```bash
 npm run db:migrate:remote   # seulement s'il y a une nouvelle migration
@@ -173,7 +184,7 @@ npm run worker:deploy
 ```
 
 Le même Worker sert aussi **unboxd** (`../letterboxd/`, voir
-`worker/letterboxd.ts`) : les migrations `0004_letterboxd.sql` et `0005_letterboxd_index.sql` et le second
+`worker/letterboxd.ts`) : les migrations `0004_letterboxd.sql`, `0005_letterboxd_index.sql` et `0006_letterboxd_diary.sql` (l'écran « Séances ») et le second
 déclencheur cron (`2-57/5 * * * *`) arrivent avec `npm run db:migrate:remote`
 puis `npm run worker:deploy` (et `npx wrangler triggers deploy` si le
 nouveau déclencheur ne part pas).

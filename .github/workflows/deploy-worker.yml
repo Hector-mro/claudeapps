@@ -1,0 +1,61 @@
+name: Deploy Worker
+
+# Met à jour le serveur (todo-app/worker/, Worker Cloudflare « taches-api ») :
+# applique les migrations D1 en attente, puis déploie le Worker. Se lance à la
+# main, depuis l'onglet Actions (« Run workflow »), quand worker/ ou
+# migrations/ ont changé. Le site lui-même se publie tout seul (deploy-pages.yml).
+#
+# Secrets du dépôt nécessaires : CLOUDFLARE_API_TOKEN (modèle « Edit Cloudflare
+# Workers » + droit D1 : Edit) et CLOUDFLARE_ACCOUNT_ID. Voir todo-app/README.md.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: worker
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: todo-app
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: todo-app/package-lock.json
+
+      - name: Check secrets
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Secrets CLOUDFLARE_API_TOKEN et CLOUDFLARE_ACCOUNT_ID manquants (Settings → Secrets and variables → Actions)."
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Ne rien déployer qui ne compile pas ou ne passe pas les tests.
+      - name: Type-check
+        run: npx tsc -b
+
+      - name: Test
+        run: npm run test
+
+      - name: Apply D1 migrations
+        run: npx wrangler d1 migrations apply taches --remote
+
+      - name: Deploy Worker
+        run: npx wrangler deploy

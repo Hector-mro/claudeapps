@@ -35,7 +35,7 @@ jobs:
         run: npm run build
 
       - name: Test letterboxd statistics
-        run: node --test letterboxd/tests/stats.test.mjs
+        run: node --test letterboxd/tests/stats.test.mjs letterboxd/tests/feed.test.mjs
 
       # Static apps (undercover/, chess-coords/, lexique/, letterboxd/) are copied through as-is —
       # they have no build step. maison/ is excluded: it deploys separately

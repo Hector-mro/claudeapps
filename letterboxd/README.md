@@ -14,7 +14,25 @@ Letterboxd entre amis » devenue application, à ajouter à l'écran d'accueil.
   ce téléphone. Pas de compte : quiconque a le lien voit et modifie le groupe.
 - **Hors ligne** : la dernière version reçue de chaque groupe reste lisible.
 
-## La feuille
+## Séances
+
+L'écran d'ouverture d'un groupe : le journal Letterboxd récent de ses membres
+(30 derniers jours, ou les 20 dernières séances s'il y en a peu), jour par
+jour, avec l'affiche, la note, le cœur, le revisionnage et le début de la
+critique (masquée si elle contient des spoilers). Chaque séance dit ce que le
+groupe en sait déjà : notes des autres (en orange en cas de gros désaccord),
+« dans les envies de… », premier du groupe à le voir, écart à la moyenne
+Letterboxd. En tête, « Cette semaine » : combien de films, qui mène, films vus
+par plusieurs, coup de cœur, plus gros désaccord, marathon, série de jours.
+En bas, qui n'a rien vu depuis trois semaines. Calculé sur le téléphone
+(`assets/feed.js`) à partir du flux RSS, relu toutes les 6 heures environ.
+
+## Statistiques
+
+Une page par analyse : on passe de l'une à l'autre en glissant le doigt, ou
+en touchant son nom dans la barre d'onglets. Le glissement est le défilement
+natif du navigateur (scroll-snap), sans JavaScript pendant le geste ; la page
+ouverte est gardée dans l'adresse (`#/g/<id>/stats/<page>`).
 
 Mêmes analyses que la feuille d'origine, calculées sur le téléphone
 (`assets/stats.js`) :
@@ -39,7 +57,8 @@ Le serveur est le Worker de Tâches (`../todo-app/worker/letterboxd.ts`),
 qui garde les groupes et relit chaque membre une fois par semaine :
 
 - son **flux RSS** (`letterboxd.com/<pseudo>/rss/`) : ses 50 dernières
-  entrées de journal. Il répond toujours ;
+  entrées de journal. Il répond toujours, et il est relu toutes les 6 heures
+  environ pour l'écran Séances ;
 - les **pages de son profil** (tous ses films notés, sa liste d'envies, ses
   favoris) et la **page de chaque film** (moyenne Letterboxd), quand
   Letterboxd les laisse lire. Elles peuvent être protégées par un défi
@@ -66,12 +85,13 @@ La feuille indique pour qui seul le flux est lu.
   installable ; `sw.js` met en cache l'application (réseau d'abord).
 - `assets/app.js` : écrans et rendu ; `assets/api.js` : appels au serveur et
   mémoire du téléphone (`cineclub.groups`, `cineclub.group.<id>`) ;
-  `assets/stats.js` : les calculs, purs ; `assets/export.js` : lecture de
+  `assets/stats.js` : les calculs, purs ; `assets/feed.js` : l'écran Séances, pur aussi ; `assets/export.js` : lecture de
   l'export (ZIP et CSV, sans bibliothèque) ; `assets/collect.js` : le favori
   « Collecter », jamais chargé par l'application, qui en fait un lien
   `javascript:` par groupe.
 - `assets/fonts/` : Source Serif 4 (licence OFL), pour les titres.
-- `tests/stats.test.mjs` : `node --test letterboxd/tests/stats.test.mjs`
+- `tests/stats.test.mjs`, `tests/feed.test.mjs` :
+  `node --test letterboxd/tests/stats.test.mjs letterboxd/tests/feed.test.mjs`
   (lancé aussi avant chaque publication ; non publié).
 
 En développement, `localStorage['cineclub.api'] = 'http://127.0.0.1:8787'`

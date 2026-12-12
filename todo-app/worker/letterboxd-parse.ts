@@ -17,6 +17,17 @@ export interface RssEntry {
   tmdb: number | null
   /** Date de publication (ms) : la plus récente l'emporte pour un même film. */
   at: number
+  /** Identifiant de l'entrée de journal (guid, sinon lien) : un même film vu deux fois en a deux. */
+  id: string
+  /** Jour du visionnage, « AAAA-MM-JJ », tel que la personne l'a saisi ; null s'il manque. */
+  watched: string | null
+  rewatch: boolean
+  liked: boolean
+  /** Le texte de la critique, raccourci ; null sans critique. */
+  review: string | null
+  spoiler: boolean
+  /** L'affiche, en petit (a.ltrbxd.com) ; null si absente. */
+  poster: string | null
 }
 
 export interface RssFeed {
@@ -84,7 +95,7 @@ export function decodeEntities(text: string): string {
 }
 
 function tag(xml: string, name: string): string | null {
-  const m = xml.match(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`))
+  const m = xml.match(new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}>`))
   return m ? decodeEntities(m[1]).trim() : null
 }
 
@@ -118,6 +129,10 @@ export function parseRss(xml: string): RssFeed {
     const rating = tag(item, 'letterboxd:memberRating')
     const tmdb = Number(tag(item, 'tmdb:movieId'))
     const pub = Date.parse(tag(item, 'pubDate') ?? '')
+    const guid = tag(item, 'guid')
+    const watched = tag(item, 'letterboxd:watchedDate')
+    const description = tag(item, 'description') ?? ''
+    const isReview = guid ? guid.includes('-review-') : true
     entries.push({
       slug,
       title,
@@ -125,9 +140,37 @@ export function parseRss(xml: string): RssFeed {
       rating: rating === null ? null : toRating(Number(rating)),
       tmdb: Number.isInteger(tmdb) && tmdb > 0 ? tmdb : null,
       at: Number.isFinite(pub) ? pub : 0,
+      id: (guid || link || slug).slice(0, 120),
+      watched: watched && /^\d{4}-\d{2}-\d{2}$/.test(watched) ? watched : null,
+      rewatch: /^yes$/i.test(tag(item, 'letterboxd:rewatch') ?? ''),
+      liked: /^yes$/i.test(tag(item, 'letterboxd:memberLike') ?? ''),
+      review: isReview ? reviewText(description) : null,
+      spoiler: /This review may contain spoilers/i.test(description),
+      poster: posterUrl(description),
     })
   }
   return { displayName, entries }
+}
+
+const REVIEW_MAX = 400
+
+/** Le texte de la critique dans la description du flux : sans l'affiche, la mention « Watched on … » ni l'avertissement. */
+export function reviewText(description: string): string | null {
+  const paragraphs = description
+    .replace(/<img\b[^>]*>/gi, '')
+    .split(/<\/p>|<br\s*\/?>/i)
+    .map((p) => p.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim())
+    .filter((p) => p && !/^(Re)?watched on /i.test(p) && !/^This review may contain spoilers\.?$/i.test(p))
+  const text = paragraphs.join(' ').trim()
+  if (!text) return null
+  return text.length > REVIEW_MAX ? `${text.slice(0, REVIEW_MAX - 1).replace(/\s+\S*$/, '')}…` : text
+}
+
+/** L'affiche de la description, demandée en petit format (150 × 225) plutôt qu'en 600 × 900. */
+export function posterUrl(description: string): string | null {
+  const m = description.match(/<img\b[^>]*\bsrc="(https:\/\/a\.ltrbxd\.com\/[^"\s]+)"/i)
+  if (!m) return null
+  return m[1].replace(/-0-\d+-0-\d+-crop\./, '-0-150-0-225-crop.').slice(0, 400)
 }
 
 /** Le défi anti-robot de Cloudflare (ou un refus) plutôt que la page demandée. */
